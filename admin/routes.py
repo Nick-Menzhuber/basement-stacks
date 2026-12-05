@@ -364,6 +364,7 @@ def set_artist_musicbrainz(id):
 # =====================
 
 import display as bar_display
+from models import Announcement
 
 @admin_bp.route('/remote')
 @login_required
@@ -390,3 +391,62 @@ def set_display():
         return jsonify({'error': f'Unknown mode: {mode}'}), 400
 
     return jsonify(bar_display.current_payload())
+
+
+def _banner_state():
+    return jsonify({
+        'enabled': bar_display.banner_enabled(),
+        'announcements': [bar_display.announcement_dict(a) for a in bar_display.all_announcements()],
+    })
+
+def _clean_text(data):
+    text = ' '.join(str(data.get('text') or '').split())
+    if not text:
+        return None, (jsonify({'error': 'Announcement text is empty'}), 400)
+    if len(text) > bar_display.BANNER_MAX_LENGTH:
+        return None, (jsonify({'error': f'Keep it under {bar_display.BANNER_MAX_LENGTH} characters'}), 400)
+    return text, None
+
+@admin_bp.route('/api/banner', methods=['GET'])
+@login_required
+def get_banner():
+    return _banner_state()
+
+@admin_bp.route('/api/banner', methods=['PATCH'])
+@login_required
+def toggle_banner():
+    data = request.get_json(silent=True) or {}
+    bar_display.set_banner_enabled(bool(data.get('enabled')))
+    return _banner_state()
+
+@admin_bp.route('/api/announcements', methods=['POST'])
+@login_required
+def add_announcement():
+    text, error = _clean_text(request.get_json(silent=True) or {})
+    if error:
+        return error
+    bar_display.add_announcement(text)
+    return _banner_state()
+
+@admin_bp.route('/api/announcements/<int:id>', methods=['PATCH'])
+@login_required
+def update_announcement(id):
+    a = db.get_or_404(Announcement, id)
+    data = request.get_json(silent=True) or {}
+    if 'active' in data:
+        a.active = bool(data['active'])
+    if 'text' in data:
+        text, error = _clean_text(data)
+        if error:
+            return error
+        a.text = text
+    db.session.commit()
+    return _banner_state()
+
+@admin_bp.route('/api/announcements/<int:id>', methods=['DELETE'])
+@login_required
+def delete_announcement(id):
+    a = db.get_or_404(Announcement, id)
+    db.session.delete(a)
+    db.session.commit()
+    return _banner_state()

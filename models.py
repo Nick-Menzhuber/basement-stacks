@@ -112,3 +112,21 @@ class DisplayState(db.Model):
     mode = db.Column(db.String(50), nullable=False, default='idle')
     payload = db.Column(db.Text, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=False)
+
+
+class Announcement(db.Model):
+    """A line of text for the screensaver's scrolling banner."""
+    __tablename__ = 'announcements'
+
+    id = db.Column(db.Integer, primary_key=True)
+    text = db.Column(db.String(300), nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False)
+
+
+class DisplaySetting(db.Model):
+    """Small key/value settings for the bar TV (e.g. banner on/off)."""
+    __tablename__ = 'display_settings'
+
+    key = db.Column(db.String(50), primary_key=True)
+    value = db.Column(db.String(500), nullable=True)

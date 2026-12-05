@@ -66,7 +66,7 @@
             gap: 0.6rem;
             margin: 1.25rem 0 0.75rem;
         }
-        input {
+        input[type=text], input[type=search] {
             font-size: 1.1rem;
             padding: 0.85rem;
             background: #1e1e1e;
@@ -116,6 +116,74 @@
         .results .m { font-size: 0.8rem; color: #888; margin-top: 0.15rem; }
         .results .rid { margin-left: auto; color: #666; font-size: 0.8rem; padding-left: 0.5rem; }
 
+        /* ---- Screensaver banner ---- */
+        .panel {
+            margin-top: 1.5rem;
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 10px;
+            padding: 0.9rem;
+        }
+        .panel-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+        }
+        .panel-title { font-family: 'Fraunces', serif; font-size: 1.05rem; }
+        .hint { font-size: 0.8rem; color: #777; margin-top: 0.2rem; }
+
+        .switch { position: relative; width: 52px; height: 30px; flex: 0 0 auto; }
+        .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+        .switch span {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: #3a3a3a;
+            border-radius: 30px;
+            transition: background 0.2s;
+            cursor: pointer;
+        }
+        .switch span:before {
+            content: '';
+            position: absolute;
+            width: 24px; height: 24px;
+            left: 3px; top: 3px;
+            background: #ccc;
+            border-radius: 50%;
+            transition: transform 0.2s, background 0.2s;
+        }
+        .switch input:checked + span { background: #8a7f6a; }
+        .switch input:checked + span:before { transform: translateX(22px); background: #e8e1d3; }
+
+        .ann-list { list-style: none; padding: 0; margin: 0.75rem 0 0; }
+        .ann-list.off { opacity: 0.45; }
+        .ann-list li {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.6rem 0;
+            border-top: 1px solid #262626;
+        }
+        .ann-list li.inactive .ann-text { color: #666; text-decoration: line-through; }
+        .ann-list input[type=checkbox] {
+            width: 22px; height: 22px;
+            flex: 0 0 auto;
+            accent-color: #c9bfa9;
+            margin: 0;
+        }
+        .ann-text { flex: 1; min-width: 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+        .ann-del {
+            background: none;
+            color: #777;
+            font-size: 1.3rem;
+            font-weight: 400;
+            padding: 0.1rem 0.4rem;
+            line-height: 1;
+        }
+        .ann-empty { color: #666; font-size: 0.9rem; padding: 0.6rem 0; border-top: 1px solid #262626; }
+        #ann-form { margin: 0.75rem 0 0; }
+        #ann-form input { font-size: 1rem; }
+
         .footer-links { text-align: center; margin-top: 1.25rem; font-size: 0.85rem; }
         .footer-links a { color: #777; margin: 0 0.75rem; }
     </style>
@@ -143,6 +211,24 @@
     <ul class="results" id="results"></ul>
 
     <button class="secondary" id="idle-btn">Back to screensaver</button>
+
+    <section class="panel">
+        <div class="panel-head">
+            <div>
+                <div class="panel-title">Screensaver banner</div>
+                <div class="hint">Scrolls along the bottom while the stacks shuffle</div>
+            </div>
+            <label class="switch" aria-label="Show banner">
+                <input type="checkbox" id="banner-toggle"><span></span>
+            </label>
+        </div>
+        <ul class="ann-list" id="ann-list"></ul>
+        <form class="id-row" id="ann-form">
+            <input id="ann-text" type="text" maxlength="300" autocomplete="off"
+                   placeholder="Add an announcement…">
+            <button type="submit">Add</button>
+        </form>
+    </section>
 
     <div class="footer-links">
         <a href="/display" target="_blank">Open TV view</a>
@@ -186,11 +272,11 @@
                 .catch(function () {});
         }
 
-        function send(body) {
-            return fetch('/admin/api/display', {
-                method: 'POST',
+        function api(method, url, body) {
+            return fetch(url, {
+                method: method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+                body: body === undefined ? undefined : JSON.stringify(body)
             }).then(function (r) {
                 // Session expired: the admin decorator redirects to the login page
                 if (r.redirected || (r.headers.get('content-type') || '').indexOf('json') === -1) {
@@ -201,7 +287,11 @@
                     if (!r.ok) throw new Error(data.error || 'Something went wrong');
                     return data;
                 });
-            }).then(function (state) {
+            });
+        }
+
+        function send(body) {
+            return api('POST', '/admin/api/display', body).then(function (state) {
                 renderNow(state);
                 return state;
             });
@@ -266,6 +356,75 @@
             display(li.getAttribute('data-id'));
         });
 
+        // ---- Screensaver banner ----
+        var bannerToggle = document.getElementById('banner-toggle');
+        var annList = document.getElementById('ann-list');
+
+        function renderBanner(state) {
+            bannerToggle.checked = state.enabled;
+            annList.className = 'ann-list' + (state.enabled ? '' : ' off');
+            if (!state.announcements.length) {
+                annList.innerHTML = '<li class="ann-empty">No announcements yet</li>';
+                return;
+            }
+            annList.innerHTML = state.announcements.map(function (a) {
+                return '<li data-id="' + a.id + '"' + (a.active ? '' : ' class="inactive"') + '>' +
+                    '<input type="checkbox" class="ann-active"' + (a.active ? ' checked' : '') +
+                    ' aria-label="Show this announcement">' +
+                    '<span class="ann-text">' + esc(a.text) + '</span>' +
+                    '<button type="button" class="ann-del" aria-label="Delete">×</button></li>';
+            }).join('');
+        }
+
+        function bannerCall(method, url, body, okMessage) {
+            return api(method, url, body).then(function (state) {
+                renderBanner(state);
+                if (okMessage) setStatus(okMessage);
+            }).catch(function (e) {
+                if (e.message !== 'login') setStatus(e.message, true);
+                loadBanner();  // put the switches back the way the server has them
+            });
+        }
+
+        function loadBanner() {
+            api('GET', '/admin/api/banner').then(renderBanner).catch(function () {});
+        }
+
+        bannerToggle.addEventListener('change', function () {
+            bannerCall('PATCH', '/admin/api/banner', { enabled: bannerToggle.checked },
+                       bannerToggle.checked ? 'Banner on' : 'Banner off');
+        });
+
+        document.getElementById('ann-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            var input = document.getElementById('ann-text');
+            var text = input.value.trim();
+            if (!text) return;
+            bannerCall('POST', '/admin/api/announcements', { text: text }).then(function () {
+                input.value = '';
+                // Adding the first line is a pretty clear sign you want the banner on
+                if (!bannerToggle.checked) {
+                    bannerToggle.checked = true;
+                    bannerCall('PATCH', '/admin/api/banner', { enabled: true }, 'Banner on');
+                }
+            });
+        });
+
+        annList.addEventListener('change', function (e) {
+            if (!e.target.classList.contains('ann-active')) return;
+            var id = e.target.closest('li').getAttribute('data-id');
+            bannerCall('PATCH', '/admin/api/announcements/' + id, { active: e.target.checked });
+        });
+
+        annList.addEventListener('click', function (e) {
+            if (!e.target.classList.contains('ann-del')) return;
+            var li = e.target.closest('li');
+            var text = li.querySelector('.ann-text').textContent;
+            if (!confirm('Delete "' + text + '"?')) return;
+            bannerCall('DELETE', '/admin/api/announcements/' + li.getAttribute('data-id'), undefined, 'Deleted');
+        });
+
+        loadBanner();
         refreshNow();
         setInterval(refreshNow, 8000);
     </script>

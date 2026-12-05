@@ -163,6 +163,89 @@
         }
         .brand .rid { margin-left: 1.5vh; }
 
+        /* ---- Screensaver banner (news-style crawl) ---- */
+        .banner {
+            position: absolute;
+            left: 0; right: 0; bottom: 0;
+            height: 9vh;
+            display: flex;
+            align-items: center;
+            background: rgba(8, 8, 8, 0.78);
+            border-top: 1px solid rgba(232, 225, 211, 0.22);
+            transform: translateY(100%);
+            transition: transform 0.9s ease;
+            z-index: 10;
+            overflow: hidden;
+        }
+        body.banner-on .banner { transform: translateY(0); }
+
+        .banner-tag {
+            flex: 0 0 auto;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            gap: 1.2vh;
+            padding: 0 3vh 0 4vh;
+            font-size: 1.9vh;
+            letter-spacing: 0.3em;
+            text-transform: uppercase;
+            color: rgba(240, 240, 240, 0.6);
+            border-right: 1px solid rgba(232, 225, 211, 0.22);
+            background: rgba(8, 8, 8, 0.95);
+            position: relative;
+            z-index: 2;
+        }
+        .banner-tag img { width: 2.6vh; height: 2.6vh; filter: invert(1); opacity: 0.7; }
+
+        .banner-window {
+            flex: 1 1 auto;
+            height: 100%;
+            overflow: hidden;
+            position: relative;
+        }
+        /* soft fade where the crawl enters and leaves */
+        .banner-window:before, .banner-window:after {
+            content: '';
+            position: absolute;
+            top: 0; bottom: 0;
+            width: 6vh;
+            z-index: 1;
+        }
+        .banner-window:before { left: 0; background: linear-gradient(to right, rgba(8,8,8,0.95), rgba(8,8,8,0)); }
+        .banner-window:after { right: 0; background: linear-gradient(to left, rgba(8,8,8,0.95), rgba(8,8,8,0)); }
+
+        .banner-track {
+            position: absolute;
+            top: 0; bottom: 0; left: 0;
+            display: flex;
+            align-items: center;
+            width: max-content;
+            white-space: nowrap;
+            will-change: transform;
+        }
+        .banner-track.running { animation: crawl linear infinite; }
+        @keyframes crawl { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+        .banner-item {
+            font-size: 3.8vh;
+            color: #e8e1d3;
+            padding: 0 1vh;
+        }
+        .banner-sep {
+            width: 2.2vh;
+            height: 2.2vh;
+            margin: 0 3.5vh;
+            filter: invert(1);
+            opacity: 0.4;
+        }
+
+        /* Make room for the banner so it never covers the art */
+        body.banner-on .idle .layout { padding-top: 4vh; padding-bottom: 13vh; }
+        body.banner-on .idle .cover { width: 75vh; height: 75vh; }
+        body.banner-on .idle .info { height: 75vh; }
+        body.banner-on .idle .brand { display: none; }
+        .idle .layout, .idle .cover, .idle .info { transition: all 0.9s ease; }
+
         .empty {
             position: absolute;
             top: 0; right: 0; bottom: 0; left: 0;
@@ -178,6 +261,11 @@
 <body>
     <div id="stage-a" class="stage"></div>
     <div id="stage-b" class="stage"></div>
+
+    <div class="banner" id="banner">
+        <div class="banner-tag"><img src="{{ url_for('static', filename='vinyl-record.svg') }}" alt="">At the Bar</div>
+        <div class="banner-window"><div class="banner-track" id="banner-track"></div></div>
+    </div>
 
     <script>
         var LIVE = {{ 'true' if live else 'false' }};
@@ -355,8 +443,51 @@
             idleTimer = null;
         }
 
+        // ---- Screensaver banner ----
+        var BANNER_SPEED_VH = 12;  // crawl speed, in screen-heights per 100s (~2 words/sec)
+        var bannerKey = null;
+        var bannerTrack = document.getElementById('banner-track');
+
+        function buildBanner(items) {
+            var sep = '<img class="banner-sep" src="' + RECORD_ICON + '" alt="">';
+            var once = items.map(function (t) {
+                return '<span class="banner-item">' + esc(t) + '</span>' + sep;
+            }).join('');
+
+            // Repeat until one copy is wider than the screen, then double it.
+            // The animation slides exactly one copy's width, so the loop is seamless.
+            var copy = once;
+            bannerTrack.classList.remove('running');
+            bannerTrack.innerHTML = copy;
+            var guard = 0;
+            while (bannerTrack.scrollWidth < window.innerWidth && guard++ < 20) {
+                copy += once;
+                bannerTrack.innerHTML = copy;
+            }
+            var copyWidth = bannerTrack.scrollWidth;
+            bannerTrack.innerHTML = copy + copy;
+
+            var pxPerSec = window.innerHeight * BANNER_SPEED_VH / 100;
+            bannerTrack.style.animationDuration = (copyWidth / pxPerSec) + 's';
+            void bannerTrack.offsetWidth;  // restart the animation from the top
+            bannerTrack.classList.add('running');
+        }
+
+        // Only during the screensaver; a record on the turntable gets the whole screen.
+        function updateBanner(banner, mode) {
+            var on = mode === 'idle' && banner && banner.enabled && banner.items.length > 0;
+            if (on) document.body.classList.add('banner-on');
+            else document.body.classList.remove('banner-on');
+
+            var key = on ? JSON.stringify(banner.items) : '';
+            if (key === bannerKey) return;
+            bannerKey = key;
+            if (on) buildBanner(banner.items);
+        }
+
         function poll() {
             getJSON('/api/display/current').then(function (state) {
+                updateBanner(state.banner, state.mode);
                 if (state.version === currentVersion) return;
                 currentVersion = state.version;
                 if (state.mode === 'now_playing' && state.release) {
@@ -366,6 +497,11 @@
                     startIdle();
                 }
             }).catch(function () { /* network blip: keep showing what we have */ });
+        }
+
+        // Re-measure the banner once the web font arrives, or the loop seam drifts
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(function () { bannerKey = null; });
         }
 
         if (LIVE) {

@@ -17,6 +17,9 @@ depends_on = None
 
 
 def upgrade():
+    # app.py's db.create_all() may already have made this table on deploy
+    if sa.inspect(op.get_bind()).has_table('display_state'):
+        return
     op.create_table(
         'display_state',
         sa.Column('id', sa.Integer(), nullable=False),

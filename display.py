@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from models import db, Release, Artist, DisplayState
+from models import db, Release, Artist, DisplayState, Announcement, DisplaySetting
 
 # A "now playing" record goes stale after this long without a change, and the
 # display falls back to the collection screensaver. Nobody remembers to clear it.
@@ -94,4 +94,50 @@ def current_payload():
         # timeout flipping to idle also counts as a change.
         'version': f'{mode}:{state.updated_at.isoformat()}',
         'release': release_payload(release) if release else None,
+        # Handled separately on the TV, so editing the banner doesn't reshuffle
+        # the screensaver.
+        'banner': banner_payload(),
     }
+
+
+# ---------------------
+# Screensaver banner
+# ---------------------
+
+BANNER_MAX_LENGTH = 300
+
+
+def banner_enabled():
+    setting = db.session.get(DisplaySetting, 'banner_enabled')
+    return setting is not None and setting.value == '1'
+
+
+def set_banner_enabled(enabled):
+    setting = db.session.get(DisplaySetting, 'banner_enabled')
+    if setting is None:
+        setting = DisplaySetting(key='banner_enabled')
+        db.session.add(setting)
+    setting.value = '1' if enabled else '0'
+    db.session.commit()
+
+
+def all_announcements():
+    return Announcement.query.order_by(Announcement.created_at, Announcement.id).all()
+
+
+def announcement_dict(a):
+    return {'id': a.id, 'text': a.text, 'active': a.active}
+
+
+def banner_payload():
+    """What the TV shows: the active lines, only if the banner is switched on."""
+    enabled = banner_enabled()
+    items = [a.text for a in all_announcements() if a.active] if enabled else []
+    return {'enabled': enabled and bool(items), 'items': items}
+
+
+def add_announcement(text):
+    a = Announcement(text=text, active=True, created_at=_utcnow())
+    db.session.add(a)
+    db.session.commit()
+    return a
