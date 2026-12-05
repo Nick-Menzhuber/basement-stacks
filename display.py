@@ -121,8 +121,41 @@ def set_banner_enabled(enabled):
     db.session.commit()
 
 
+def _saved_order():
+    setting = db.session.get(DisplaySetting, 'announcement_order')
+    try:
+        return json.loads(setting.value) if setting and setting.value else []
+    except ValueError:
+        return []
+
+
+def _save_order(ids):
+    setting = db.session.get(DisplaySetting, 'announcement_order')
+    if setting is None:
+        setting = DisplaySetting(key='announcement_order')
+        db.session.add(setting)
+    setting.value = json.dumps(ids)
+
+
 def all_announcements():
-    return Announcement.query.order_by(Announcement.created_at, Announcement.id).all()
+    """In the order set on the remote. Ones added since go at the end, oldest first.
+
+    The order lives in display_settings rather than a column on announcements, so
+    it needed no change to a table production already has.
+    """
+    position = {id_: i for i, id_ in enumerate(_saved_order())}
+    items = Announcement.query.order_by(Announcement.created_at, Announcement.id).all()
+    return sorted(items, key=lambda a: position.get(a.id, len(position)))
+
+
+def move_announcement(announcement_id, direction):
+    ids = [a.id for a in all_announcements()]
+    i = ids.index(announcement_id)
+    j = i - 1 if direction == 'up' else i + 1
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+    _save_order(ids)  # also drops ids of deleted announcements
+    db.session.commit()
 
 
 def announcement_dict(a):

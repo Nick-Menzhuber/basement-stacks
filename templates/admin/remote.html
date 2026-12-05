@@ -171,7 +171,20 @@
             accent-color: #c9bfa9;
             margin: 0;
         }
-        .ann-text { flex: 1; min-width: 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+        .ann-text { flex: 1; min-width: 0; font-size: 0.95rem; overflow-wrap: anywhere; cursor: text; }
+        .ann-move { display: flex; flex-direction: column; flex: 0 0 auto; }
+        .ann-move button {
+            background: none;
+            color: #888;
+            font-size: 0.75rem;
+            font-weight: 400;
+            width: 34px;
+            padding: 0.2rem 0;
+            line-height: 1.1;
+        }
+        .ann-move button:disabled { color: #333; }
+        .ann-list li input.ann-edit { flex: 1; min-width: 0; font-size: 1rem; padding: 0.55rem; }
+        .ann-save { padding: 0.55rem 0.8rem; font-size: 0.9rem; }
         .ann-del {
             background: none;
             color: #777;
@@ -216,7 +229,7 @@
         <div class="panel-head">
             <div>
                 <div class="panel-title">Screensaver banner</div>
-                <div class="hint">Scrolls along the bottom while the stacks shuffle</div>
+                <div class="hint">Scrolls along the bottom while the stacks shuffle. Tap a line to edit it.</div>
             </div>
             <label class="switch" aria-label="Show banner">
                 <input type="checkbox" id="banner-toggle"><span></span>
@@ -360,20 +373,57 @@
         var bannerToggle = document.getElementById('banner-toggle');
         var annList = document.getElementById('ann-list');
 
+        var bannerState = null;
+
         function renderBanner(state) {
+            bannerState = state;
             bannerToggle.checked = state.enabled;
             annList.className = 'ann-list' + (state.enabled ? '' : ' off');
             if (!state.announcements.length) {
                 annList.innerHTML = '<li class="ann-empty">No announcements yet</li>';
                 return;
             }
-            annList.innerHTML = state.announcements.map(function (a) {
+            var last = state.announcements.length - 1;
+            annList.innerHTML = state.announcements.map(function (a, i) {
                 return '<li data-id="' + a.id + '"' + (a.active ? '' : ' class="inactive"') + '>' +
                     '<input type="checkbox" class="ann-active"' + (a.active ? ' checked' : '') +
                     ' aria-label="Show this announcement">' +
-                    '<span class="ann-text">' + esc(a.text) + '</span>' +
+                    '<span class="ann-text" title="Tap to edit">' + esc(a.text) + '</span>' +
+                    '<span class="ann-move">' +
+                        '<button type="button" class="ann-up" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+                        '<button type="button" class="ann-down" aria-label="Move down"' + (i === last ? ' disabled' : '') + '>▼</button>' +
+                    '</span>' +
                     '<button type="button" class="ann-del" aria-label="Delete">×</button></li>';
             }).join('');
+        }
+
+        // Tap the text to fix a typo in place: Enter or Save keeps it, × or Esc backs out
+        function startEdit(li) {
+            if (annList.querySelector('.ann-edit')) {  // only one edit at a time
+                var id = li.getAttribute('data-id');
+                renderBanner(bannerState);
+                li = annList.querySelector('li[data-id="' + id + '"]');
+            }
+            var text = li.querySelector('.ann-text').textContent;
+            li.innerHTML =
+                '<input type="text" class="ann-edit" maxlength="300" autocomplete="off">' +
+                '<button type="button" class="ann-save">Save</button>' +
+                '<button type="button" class="ann-cancel ann-del" aria-label="Cancel">×</button>';
+            var input = li.querySelector('.ann-edit');
+            input.value = text;
+            input.focus();
+            input.setSelectionRange(text.length, text.length);
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') { e.preventDefault(); saveEdit(li); }
+                if (e.key === 'Escape') renderBanner(bannerState);
+            });
+        }
+
+        function saveEdit(li) {
+            var text = li.querySelector('.ann-edit').value.trim();
+            if (!text) { setStatus('Announcement text is empty', true); return; }
+            bannerCall('PATCH', '/admin/api/announcements/' + li.getAttribute('data-id'),
+                       { text: text }, 'Saved');
         }
 
         function bannerCall(method, url, body, okMessage) {
@@ -417,11 +467,24 @@
         });
 
         annList.addEventListener('click', function (e) {
-            if (!e.target.classList.contains('ann-del')) return;
-            var li = e.target.closest('li');
-            var text = li.querySelector('.ann-text').textContent;
-            if (!confirm('Delete "' + text + '"?')) return;
-            bannerCall('DELETE', '/admin/api/announcements/' + li.getAttribute('data-id'), undefined, 'Deleted');
+            var li = e.target.closest('li[data-id]');
+            if (!li) return;
+            var cls = e.target.classList;
+            var url = '/admin/api/announcements/' + li.getAttribute('data-id');
+
+            if (cls.contains('ann-text')) {
+                startEdit(li);
+            } else if (cls.contains('ann-save')) {
+                saveEdit(li);
+            } else if (cls.contains('ann-cancel')) {
+                renderBanner(bannerState);
+            } else if (cls.contains('ann-up') || cls.contains('ann-down')) {
+                bannerCall('POST', url + '/move', { direction: cls.contains('ann-up') ? 'up' : 'down' });
+            } else if (cls.contains('ann-del')) {
+                var text = li.querySelector('.ann-text').textContent;
+                if (!confirm('Delete "' + text + '"?')) return;
+                bannerCall('DELETE', url, undefined, 'Deleted');
+            }
         });
 
         loadBanner();

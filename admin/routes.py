@@ -443,6 +443,16 @@ def update_announcement(id):
     db.session.commit()
     return _banner_state()
 
+@admin_bp.route('/api/announcements/<int:id>/move', methods=['POST'])
+@login_required
+def move_announcement(id):
+    db.get_or_404(Announcement, id)
+    direction = (request.get_json(silent=True) or {}).get('direction')
+    if direction not in ('up', 'down'):
+        return jsonify({'error': 'direction must be up or down'}), 400
+    bar_display.move_announcement(id, direction)
+    return _banner_state()
+
 @admin_bp.route('/api/announcements/<int:id>', methods=['DELETE'])
 @login_required
 def delete_announcement(id):
