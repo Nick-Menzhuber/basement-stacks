@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="icon" href="{{ url_for('static', filename='vinyl-record.svg') }}" type="image/svg+xml">
+    <title>{% if preview %}{{ preview.title }} – {% endif %}The Basement Stacks</title>
+    <style>
+        /* Built for a TV across the room: everything is sized in vh so it scales
+           with the screen, and the JS stays plain enough for a smart-TV browser. */
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #0d0d0d;
+            color: #f0f0f0;
+            font-family: 'Fraunces', serif;
+            cursor: none;
+        }
+
+        .stage {
+            position: absolute;
+            top: 0; right: 0; bottom: 0; left: 0;
+            opacity: 0;
+            transition: opacity 1.4s ease;
+        }
+        .stage.active { opacity: 1; }
+
+        .backdrop {
+            position: absolute;
+            top: -10%; right: -10%; bottom: -10%; left: -10%;
+            background-size: cover;
+            background-position: center;
+            filter: blur(60px) brightness(0.32) saturate(1.3);
+        }
+
+        .layout {
+            position: absolute;
+            top: 0; right: 0; bottom: 0; left: 0;
+            display: flex;
+            align-items: center;
+            gap: 5vh;
+            padding: 8vh 7vh;
+        }
+
+        .cover {
+            flex: 0 0 auto;
+            width: 80vh;
+            height: 80vh;
+            object-fit: cover;
+            border-radius: 0.6vh;
+            box-shadow: 0 3vh 8vh rgba(0, 0, 0, 0.6);
+            background: #1a1a1a;
+        }
+
+        .info {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 80vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .label {
+            font-size: 2vh;
+            letter-spacing: 0.3em;
+            text-transform: uppercase;
+            color: rgba(240, 240, 240, 0.55);
+            margin: 0 0 2vh 0;
+            display: flex;
+            align-items: center;
+            gap: 1.4vh;
+        }
+        .label img {
+            width: 2.8vh;
+            height: 2.8vh;
+            filter: invert(1);
+            opacity: 0.7;
+            animation: spin 1.8s linear infinite;  /* 33⅓ rpm */
+        }
+        .idle .label img { animation: none; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .title {
+            font-weight: 700;
+            font-size: 7vh;
+            line-height: 1.05;
+            margin: 0 0 1.5vh 0;
+        }
+
+        .artist {
+            font-size: 4vh;
+            line-height: 1.15;
+            margin: 0 0 1.2vh 0;
+            color: rgba(240, 240, 240, 0.85);
+        }
+
+        .meta {
+            font-size: 2.4vh;
+            color: rgba(240, 240, 240, 0.55);
+            margin: 0 0 3.5vh 0;
+        }
+
+        .tracklist {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+            font-size: 2.6vh;
+            column-gap: 5vh;
+        }
+        .tracklist.two-col { column-count: 2; }
+
+        .group {
+            break-inside: avoid;
+            -webkit-column-break-inside: avoid;
+            margin-bottom: 2.2vh;
+        }
+        .group h4 {
+            margin: 0 0 0.6vh 0;
+            font-size: 0.75em;
+            font-weight: 400;
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            color: rgba(240, 240, 240, 0.5);
+        }
+        .track {
+            display: flex;
+            gap: 1.4vh;
+            padding: 0.45vh 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .track .pos {
+            color: rgba(240, 240, 240, 0.45);
+            min-width: 1.6em;
+            text-align: right;
+        }
+        .track .name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .track .dur { color: rgba(240, 240, 240, 0.45); }
+
+        /* Screensaver: calmer, bigger art, no tracklist */
+        .idle .title { font-size: 6vh; }
+        .idle .tracklist { display: none; }
+        .idle .cover { animation: drift 60s ease-in-out infinite alternate; }
+        @keyframes drift { from { transform: scale(1); } to { transform: scale(1.03); } }
+
+        .brand {
+            position: absolute;
+            right: 4vh;
+            bottom: 3vh;
+            font-size: 1.8vh;
+            letter-spacing: 0.15em;
+            color: rgba(240, 240, 240, 0.35);
+        }
+        .brand .rid { margin-left: 1.5vh; }
+
+        .empty {
+            position: absolute;
+            top: 0; right: 0; bottom: 0; left: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 4vh;
+            color: rgba(240, 240, 240, 0.4);
+        }
+    </style>
+</head>
+
+<body>
+    <div id="stage-a" class="stage"></div>
+    <div id="stage-b" class="stage"></div>
+
+    <script>
+        var LIVE = {{ 'true' if live else 'false' }};
+        var PREVIEW = {{ preview | tojson }};
+        var RECORD_ICON = "{{ url_for('static', filename='vinyl-record.svg') }}";
+
+        var POLL_MS = 4000;              // how often to ask what's playing
+        var IDLE_ROTATE_MS = 45000;      // screensaver: new record this often
+        var RELOAD_MS = 6 * 3600 * 1000; // pick up new deploys without touching the TV
+
+        var stages = [document.getElementById('stage-a'), document.getElementById('stage-b')];
+        var activeStage = 0;
+        var currentVersion = null;
+        var idleTimer = null;
+
+        function esc(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        var ORDINALS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight',
+                        'Nine', 'Ten', 'Eleven', 'Twelve'];
+        function ordinal(n) { return ORDINALS[n - 1] || String(n); }
+
+        // Group tracks into sides (A1, B2...) or discs (1-1, 2-3...), else one list.
+        function groupTracks(tracks) {
+            var groups = [];
+            var byKey = {};
+            var counter = 0;
+            tracks.forEach(function (t) {
+                if (t.type_ === 'heading' || !t.title) return;
+                var pos = (t.position || '').trim();
+                var key, heading, num, m;
+                if ((m = pos.match(/^([A-Z])(\d*)$/))) {
+                    key = 'side-' + m[1];
+                    heading = 'Side ' + ordinal(m[1].charCodeAt(0) - 64);
+                    num = m[2] || '1';
+                } else if ((m = pos.match(/^(\d+)-(\d+)$/))) {
+                    key = 'disc-' + m[1];
+                    heading = 'Disc ' + ordinal(parseInt(m[1], 10));
+                    num = m[2];
+                } else {
+                    key = 'all';
+                    heading = '';
+                    counter++;
+                    num = String(counter);
+                }
+                if (!byKey[key]) {
+                    byKey[key] = { heading: heading, tracks: [] };
+                    groups.push(byKey[key]);
+                }
+                byKey[key].tracks.push({ num: num, title: t.title, duration: t.duration });
+            });
+            return groups;
+        }
+
+        function tracklistHTML(tracks) {
+            var groups = groupTracks(tracks || []);
+            var html = '';
+            groups.forEach(function (g) {
+                html += '<div class="group">';
+                if (g.heading) html += '<h4>' + esc(g.heading) + '</h4>';
+                g.tracks.forEach(function (t) {
+                    html += '<div class="track"><span class="pos">' + esc(t.num) + '</span>' +
+                            '<span class="name">' + esc(t.title) + '</span>' +
+                            '<span class="dur">' + esc(t.duration) + '</span></div>';
+                });
+                html += '</div>';
+            });
+            return html;
+        }
+
+        function stageHTML(release, mode) {
+            var label = mode === 'idle' ? 'From the Stacks' : 'Now Playing';
+            var meta = [];
+            if (release.release_year) meta.push(release.release_year);
+            if (release.formats && release.formats.length) meta.push(release.formats.join(' · '));
+            var cover = release.cover_image_url || RECORD_ICON;
+            return '<div class="backdrop" style="background-image:url(\'' + esc(cover) + '\')"></div>' +
+                '<div class="layout">' +
+                    '<img class="cover" src="' + esc(cover) + '" alt="">' +
+                    '<div class="info">' +
+                        '<p class="label"><img src="' + RECORD_ICON + '" alt="">' + label + '</p>' +
+                        '<h1 class="title">' + esc(release.title) + '</h1>' +
+                        '<h2 class="artist">' + esc(release.artist) + '</h2>' +
+                        '<p class="meta">' + esc(meta.join('   ·   ')) + '</p>' +
+                        '<div class="tracklist">' + tracklistHTML(release.tracklist) + '</div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="brand">THE BASEMENT STACKS<span class="rid">#' + esc(release.id) + '</span></div>';
+        }
+
+        // Shrink an element's font until its content fits, down to a floor.
+        function fit(el, startVh, minVh, overflows) {
+            var vh = startVh;
+            el.style.fontSize = vh + 'vh';
+            while (vh > minVh && overflows(el)) {
+                vh -= 0.2;
+                el.style.fontSize = vh + 'vh';
+            }
+        }
+
+        function layoutText(stage) {
+            var title = stage.querySelector('.title');
+            var tracklist = stage.querySelector('.tracklist');
+            var isIdle = stage.classList.contains('idle');
+            // Long titles: keep to about three lines
+            fit(title, isIdle ? 6 : 7, 3.6, function (el) {
+                return el.offsetHeight > parseFloat(getComputedStyle(el).fontSize) * 1.05 * 3 + 2;
+            });
+            if (isIdle) return;
+            var count = tracklist.querySelectorAll('.track').length;
+            if (count > 12) tracklist.classList.add('two-col');
+            fit(tracklist, 2.6, 1.5, function (el) {
+                return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+            });
+        }
+
+        // Render into the hidden stage, wait for the art, then crossfade.
+        function show(release, mode) {
+            var next = 1 - activeStage;
+            var stage = stages[next];
+            stage.className = 'stage' + (mode === 'idle' ? ' idle' : '');
+            stage.innerHTML = stageHTML(release, mode);
+
+            var swapped = false;
+            function swap() {
+                if (swapped) return;
+                swapped = true;
+                layoutText(stage);
+                stage.classList.add('active');
+                stages[activeStage].classList.remove('active');
+                activeStage = next;
+            }
+            var img = stage.querySelector('.cover');
+            if (img.complete) swap();
+            else {
+                img.onload = swap;
+                img.onerror = swap;
+                setTimeout(swap, 4000); // don't wait forever on a slow image
+            }
+        }
+
+        function showEmpty(message) {
+            var next = 1 - activeStage;
+            stages[next].className = 'stage';
+            stages[next].innerHTML = '<div class="empty">' + esc(message) + '</div>';
+            stages[next].classList.add('active');
+            stages[activeStage].classList.remove('active');
+            activeStage = next;
+        }
+
+        function getJSON(url) {
+            return fetch(url, { cache: 'no-store' }).then(function (r) {
+                if (!r.ok) throw new Error(r.status);
+                return r.json();
+            });
+        }
+
+        function showRandom() {
+            getJSON('/api/display/random').then(function (data) {
+                if (data.release) show(data.release, 'idle');
+                else showEmpty('The stacks are empty.');
+            }).catch(function () { /* keep what's on screen, try again next rotation */ });
+        }
+
+        function startIdle() {
+            stopIdle();
+            showRandom();
+            idleTimer = setInterval(showRandom, IDLE_ROTATE_MS);
+        }
+        function stopIdle() {
+            if (idleTimer) clearInterval(idleTimer);
+            idleTimer = null;
+        }
+
+        function poll() {
+            getJSON('/api/display/current').then(function (state) {
+                if (state.version === currentVersion) return;
+                currentVersion = state.version;
+                if (state.mode === 'now_playing' && state.release) {
+                    stopIdle();
+                    show(state.release, 'now_playing');
+                } else {
+                    startIdle();
+                }
+            }).catch(function () { /* network blip: keep showing what we have */ });
+        }
+
+        if (LIVE) {
+            poll();
+            setInterval(poll, POLL_MS);
+            setTimeout(function () { location.reload(); }, RELOAD_MS);
+        } else if (PREVIEW) {
+            show(PREVIEW, 'now_playing');
+        }
+    </script>
+</body>
+
+</html>

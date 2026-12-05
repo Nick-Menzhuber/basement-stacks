@@ -414,5 +414,36 @@ def api_releases_by_letter():
     
     return jsonify({'releases': data})
 
+# =====================
+# BAR TV DISPLAY
+# =====================
+
+import display as bar_display
+
+@app.route('/display')
+def display_live():
+    """What the bar TV loads. Polls the server and follows the remote."""
+    return render_template('display.html', live=True, preview=None)
+
+@app.route('/display/release/<int:id>')
+def display_release_preview(id):
+    """Static preview of any release in the TV layout. Doesn't change the TV."""
+    release = db.get_or_404(Release, id)
+    return render_template('display.html', live=False,
+                           preview=bar_display.release_payload(release))
+
+@app.route('/api/display/current')
+def api_display_current():
+    response = jsonify(bar_display.current_payload())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+@app.route('/api/display/random')
+def api_display_random():
+    release = bar_display.random_release()
+    response = jsonify({'release': bar_display.release_payload(release) if release else None})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
 if __name__ == '__main__':
     app.run(debug=True)

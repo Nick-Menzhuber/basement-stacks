@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Stacks Remote">
+    <meta name="theme-color" content="#111111">
+    <title>Remote – Basement Stacks</title>
+    <link rel="icon" href="{{ url_for('static', filename='vinyl-record.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='vinyl-record.png') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            background: #111;
+            color: #eee;
+            font-family: sans-serif;
+            margin: 0;
+            padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+            max-width: 520px;
+            margin: 0 auto;
+        }
+        h1 {
+            font-family: 'Fraunces', serif;
+            font-size: 1.1rem;
+            font-weight: 400;
+            color: #888;
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin: 0.25rem 0 1rem;
+        }
+        h1 a { color: #666; font-size: 0.85rem; text-decoration: none; font-family: sans-serif; }
+
+        .now {
+            display: flex;
+            gap: 0.9rem;
+            align-items: center;
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 10px;
+            padding: 0.75rem;
+            min-height: 92px;
+        }
+        .now img {
+            width: 68px;
+            height: 68px;
+            object-fit: cover;
+            border-radius: 4px;
+            background: #222;
+            flex: 0 0 auto;
+        }
+        .now .kicker {
+            font-size: 0.7rem;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: #777;
+        }
+        .now .t { font-family: 'Fraunces', serif; font-size: 1.05rem; margin: 0.15rem 0; }
+        .now .a { color: #aaa; font-size: 0.9rem; }
+
+        .id-row {
+            display: flex;
+            gap: 0.6rem;
+            margin: 1.25rem 0 0.75rem;
+        }
+        input {
+            font-size: 1.1rem;
+            padding: 0.85rem;
+            background: #1e1e1e;
+            border: 1px solid #3a3a3a;
+            color: #eee;
+            border-radius: 8px;
+            width: 100%;
+            -webkit-appearance: none;
+        }
+        #release-id { font-size: 1.6rem; text-align: center; letter-spacing: 0.1em; }
+        button {
+            font-size: 1rem;
+            padding: 0.85rem 1.1rem;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            color: #111;
+            background: #e8e1d3;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        button:active { transform: scale(0.97); }
+        button.secondary { background: #2a2a2a; color: #ccc; font-weight: 400; width: 100%; }
+
+        #status { min-height: 1.3rem; font-size: 0.9rem; color: #8c8; margin: 0 0 0.75rem; }
+        #status.err { color: #e66; }
+
+        .results { list-style: none; padding: 0; margin: 0.5rem 0 1.25rem; }
+        .results li {
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            padding: 0.55rem 0.25rem;
+            border-bottom: 1px solid #222;
+            cursor: pointer;
+        }
+        .results li:active { background: #1c1c1c; }
+        .results img {
+            width: 48px;
+            height: 48px;
+            object-fit: cover;
+            border-radius: 3px;
+            background: #222;
+            flex: 0 0 auto;
+        }
+        .results .t { font-size: 0.95rem; }
+        .results .m { font-size: 0.8rem; color: #888; margin-top: 0.15rem; }
+        .results .rid { margin-left: auto; color: #666; font-size: 0.8rem; padding-left: 0.5rem; }
+
+        .footer-links { text-align: center; margin-top: 1.25rem; font-size: 0.85rem; }
+        .footer-links a { color: #777; margin: 0 0.75rem; }
+    </style>
+</head>
+<body>
+    <h1>Basement Stacks Remote <a href="/admin">Admin</a></h1>
+
+    <div class="now" id="now">
+        <img id="now-img" alt="">
+        <div>
+            <div class="kicker" id="now-kicker">On the TV</div>
+            <div class="t" id="now-title">…</div>
+            <div class="a" id="now-artist"></div>
+        </div>
+    </div>
+
+    <form class="id-row" id="id-form">
+        <input id="release-id" type="text" inputmode="numeric" pattern="[0-9]*"
+               placeholder="Release #" autocomplete="off">
+        <button type="submit">Display</button>
+    </form>
+    <p id="status"></p>
+
+    <input id="search" type="search" placeholder="Or search artist / album…" autocomplete="off">
+    <ul class="results" id="results"></ul>
+
+    <button class="secondary" id="idle-btn">Back to screensaver</button>
+
+    <div class="footer-links">
+        <a href="/display" target="_blank">Open TV view</a>
+    </div>
+
+    <script>
+        var statusEl = document.getElementById('status');
+
+        function esc(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function setStatus(msg, isError) {
+            statusEl.textContent = msg;
+            statusEl.className = isError ? 'err' : '';
+        }
+
+        function renderNow(state) {
+            var r = state.release;
+            var img = document.getElementById('now-img');
+            if (state.mode === 'now_playing' && r) {
+                document.getElementById('now-kicker').textContent = 'Now playing · #' + r.id;
+                document.getElementById('now-title').textContent = r.title;
+                document.getElementById('now-artist').textContent = r.artist;
+                img.src = r.cover_image_url || '';
+                img.style.visibility = r.cover_image_url ? 'visible' : 'hidden';
+            } else {
+                document.getElementById('now-kicker').textContent = 'On the TV';
+                document.getElementById('now-title').textContent = 'Screensaver';
+                document.getElementById('now-artist').textContent = 'Shuffling the stacks';
+                img.style.visibility = 'hidden';
+            }
+        }
+
+        function refreshNow() {
+            fetch('/api/display/current', { cache: 'no-store' })
+                .then(function (r) { return r.json(); })
+                .then(renderNow)
+                .catch(function () {});
+        }
+
+        function send(body) {
+            return fetch('/admin/api/display', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }).then(function (r) {
+                // Session expired: the admin decorator redirects to the login page
+                if (r.redirected || (r.headers.get('content-type') || '').indexOf('json') === -1) {
+                    location.href = '/admin/login?next=/admin/remote';
+                    throw new Error('login');
+                }
+                return r.json().then(function (data) {
+                    if (!r.ok) throw new Error(data.error || 'Something went wrong');
+                    return data;
+                });
+            }).then(function (state) {
+                renderNow(state);
+                return state;
+            });
+        }
+
+        function display(id) {
+            setStatus('Sending #' + id + '…');
+            send({ mode: 'now_playing', release_id: id }).then(function (state) {
+                setStatus('On the TV: ' + state.release.title);
+                if (navigator.vibrate) navigator.vibrate(30);
+            }).catch(function (e) {
+                if (e.message !== 'login') setStatus(e.message, true);
+            });
+        }
+
+        document.getElementById('id-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            var input = document.getElementById('release-id');
+            var id = input.value.trim();
+            if (!/^\d+$/.test(id)) { setStatus('Enter a release number', true); return; }
+            display(id);
+            input.value = '';
+            input.blur();
+        });
+
+        document.getElementById('idle-btn').addEventListener('click', function () {
+            send({ mode: 'idle' }).then(function () {
+                setStatus('Back to the screensaver');
+            }).catch(function (e) {
+                if (e.message !== 'login') setStatus(e.message, true);
+            });
+        });
+
+        // Search, debounced
+        var searchTimer = null;
+        var resultsEl = document.getElementById('results');
+        document.getElementById('search').addEventListener('input', function (e) {
+            var q = e.target.value.trim();
+            clearTimeout(searchTimer);
+            if (q.length < 2) { resultsEl.innerHTML = ''; return; }
+            searchTimer = setTimeout(function () {
+                fetch('/admin/api/search/releases?q=' + encodeURIComponent(q))
+                    .then(function (r) { return r.json(); })
+                    .then(function (rows) {
+                        resultsEl.innerHTML = rows.map(function (r) {
+                            var cover = r.custom_cover_image_url || r.cover_image_url || '';
+                            return '<li data-id="' + r.id + '">' +
+                                '<img src="' + esc(cover) + '" alt="" loading="lazy">' +
+                                '<div><div class="t">' + esc(r.title) + '</div>' +
+                                '<div class="m">' + esc(r.artist) +
+                                (r.release_year ? ' · ' + r.release_year : '') + '</div></div>' +
+                                '<span class="rid">#' + r.id + '</span></li>';
+                        }).join('') || '<li style="color:#777;cursor:default">No matches</li>';
+                    })
+                    .catch(function () {});
+            }, 250);
+        });
+
+        resultsEl.addEventListener('click', function (e) {
+            var li = e.target.closest('li[data-id]');
+            if (!li) return;
+            display(li.getAttribute('data-id'));
+        });
+
+        refreshNow();
+        setInterval(refreshNow, 8000);
+    </script>
+</body>
+</html>

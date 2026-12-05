@@ -8,7 +8,7 @@ def login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         if not session.get('admin_logged_in'):
-            return redirect(url_for('admin.login'))
+            return redirect(url_for('admin.login', next=request.path))
         return f(*args, **kwargs)
     return decorated
 
@@ -23,6 +23,11 @@ def login():
     if request.method == 'POST':
         if request.form.get('password') == os.environ.get('ADMIN_PASSWORD'):
             session['admin_logged_in'] = True
+            # Keep the phone remote signed in between visits (Flask default: 31 days)
+            session.permanent = True
+            next_path = request.args.get('next', '')
+            if next_path.startswith('/admin') and not next_path.startswith('//'):
+                return redirect(next_path)
             return redirect(url_for('admin.index'))
         error = 'Incorrect password'
     return render_template('admin/login.html', error=error)
@@ -352,3 +357,36 @@ def set_artist_musicbrainz(id):
     artist.musicbrainz_id = mbid
     db.session.commit()
     return jsonify({'success': True, 'mbid': mbid})
+
+
+# =====================
+# BAR TV REMOTE
+# =====================
+
+import display as bar_display
+
+@admin_bp.route('/remote')
+@login_required
+def remote():
+    return render_template('admin/remote.html')
+
+@admin_bp.route('/api/display', methods=['POST'])
+@login_required
+def set_display():
+    data = request.get_json(silent=True) or {}
+    mode = data.get('mode')
+
+    if mode == 'now_playing':
+        try:
+            release_id = int(data.get('release_id'))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Release ID must be a number'}), 400
+        if db.session.get(Release, release_id) is None:
+            return jsonify({'error': f'No release #{release_id}'}), 404
+        bar_display.set_state('now_playing', {'release_id': release_id})
+    elif mode == 'idle':
+        bar_display.set_state('idle')
+    else:
+        return jsonify({'error': f'Unknown mode: {mode}'}), 400
+
+    return jsonify(bar_display.current_payload())

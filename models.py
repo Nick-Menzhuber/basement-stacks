@@ -98,3 +98,17 @@ class DiscographyExclusion(db.Model):
     reason = db.Column(db.String(200), nullable=True)
 
     artist = db.relationship('Artist', backref=db.backref('discography_exclusions', lazy=True))
+
+class DisplayState(db.Model):
+    """Single-row table (id=1) holding what the bar TV should be showing.
+
+    mode:    'idle' (collection screensaver) or 'now_playing'. Future modes
+             (announcement, slideshow, movie) slot in without schema changes.
+    payload: JSON text with mode-specific data, e.g. {"release_id": 247}.
+    """
+    __tablename__ = 'display_state'
+
+    id = db.Column(db.Integer, primary_key=True)
+    mode = db.Column(db.String(50), nullable=False, default='idle')
+    payload = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False)
