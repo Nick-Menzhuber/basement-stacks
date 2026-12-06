@@ -1,8 +1,9 @@
 """Bar TV display state: what the /display page should be showing right now."""
 import json
+import random
 from datetime import datetime, timedelta, timezone
 
-from models import db, Release, Artist, DisplayState, Announcement, DisplaySetting
+from models import db, Release, Artist, Game, DisplayState, Announcement, DisplaySetting
 
 # A "now playing" record goes stale after this long without a change, and the
 # display falls back to the collection screensaver. Nobody remembers to clear it.
@@ -48,6 +49,7 @@ def release_tracklist(release):
 def release_payload(release):
     """Everything the TV needs to draw a release, as plain JSON."""
     return {
+        'kind': 'release',
         'id': release.id,
         'title': release.title,
         'artist': release.artist.display_name or release.artist.name,
@@ -64,6 +66,53 @@ def release_payload(release):
             for t in release_tracklist(release)
         ],
     }
+
+
+# Share of screensaver slots that go to the game shelf (when there are games)
+GAME_SHARE = 0.25
+
+
+def _range_text(lo, hi, unit):
+    if lo and hi and lo != hi:
+        return f'{lo}–{hi} {unit}'
+    n = lo or hi
+    return f'{n} {unit}' if n else None
+
+
+def game_payload(game):
+    """A game, shaped like a release so the TV can draw it with the same card."""
+    players = _range_text(game.min_players, game.max_players, 'players')
+    if players == '1 players':
+        players = 'Solo'
+    return {
+        'kind': 'game',
+        'id': game.id,
+        'title': game.name,
+        'artist': game.publisher or '',       # the line under the title
+        'release_year': game.year_published,
+        'cover_image_url': game.custom_image_url or game.image_url,
+        'players': players,
+        'playtime': _range_text(game.min_playtime, game.max_playtime, 'min'),
+        'formats': [],
+        'tracklist': [],
+    }
+
+
+def random_game():
+    return Game.query.filter(Game.hidden == False).order_by(db.func.random()).first()
+
+
+def random_screensaver_item():
+    """Mostly records, with games mixed in at GAME_SHARE."""
+    if random.random() < GAME_SHARE:
+        game = random_game()
+        if game:
+            return game_payload(game)
+    release = random_release()
+    if release:
+        return release_payload(release)
+    game = random_game()  # no records at all: games only
+    return game_payload(game) if game else None
 
 
 def random_release():

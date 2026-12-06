@@ -432,6 +432,14 @@ def display_release_preview(id):
     return render_template('display.html', live=False,
                            preview=bar_display.release_payload(release))
 
+@app.route('/display/game/<int:id>')
+def display_game_preview(id):
+    """Static preview of a game in the TV layout."""
+    from models import Game
+    game = db.get_or_404(Game, id)
+    return render_template('display.html', live=False,
+                           preview=bar_display.game_payload(game))
+
 @app.route('/api/display/current')
 def api_display_current():
     response = jsonify(bar_display.current_payload())
@@ -440,8 +448,9 @@ def api_display_current():
 
 @app.route('/api/display/random')
 def api_display_random():
-    release = bar_display.random_release()
-    response = jsonify({'release': bar_display.release_payload(release) if release else None})
+    item = bar_display.random_screensaver_item()
+    # 'release' is kept for TVs still running the previous page until they reload
+    response = jsonify({'item': item, 'release': item})
     response.headers['Cache-Control'] = 'no-store'
     return response
 

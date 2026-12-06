@@ -130,3 +130,22 @@ class DisplaySetting(db.Model):
 
     key = db.Column(db.String(50), primary_key=True)
     value = db.Column(db.String(500), nullable=True)
+
+
+class Game(db.Model):
+    """A board or card game on the shelf, synced from BoardGameGeek."""
+    __tablename__ = 'games'
+
+    id = db.Column(db.Integer, primary_key=True)
+    bgg_id = db.Column(db.String(20), unique=True, nullable=False)
+    name = db.Column(db.String(300), nullable=False)
+    year_published = db.Column(db.Integer, nullable=True)
+    publisher = db.Column(db.String(200), nullable=True)
+    image_url = db.Column(db.String(500), nullable=True)
+    custom_image_url = db.Column(db.String(500), nullable=True)
+    min_players = db.Column(db.Integer, nullable=True)
+    max_players = db.Column(db.Integer, nullable=True)
+    min_playtime = db.Column(db.Integer, nullable=True)
+    max_playtime = db.Column(db.Integer, nullable=True)
+    hidden = db.Column(db.Boolean, nullable=False, default=False)
+    date_added = db.Column(db.DateTime, nullable=True)
