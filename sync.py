@@ -176,9 +176,15 @@ def sync_item(item):
     else:
         artist.search_name = normalize_search(artist_name)
 
-    # Get or create release using master_id
-    lookup_id = master_id if master_id else discogs_id
-    release = Release.query.filter_by(master_id=lookup_id).first() if master_id else Release.query.filter_by(discogs_id=discogs_id).first()
+    # Find the release this copy belongs to. A release already tied to this exact
+    # copy wins, so hand-split releases (two albums sharing a Discogs master) stay
+    # put; otherwise group by master, preferring a visible release.
+    release = (Release.query.filter_by(discogs_id=discogs_id).order_by(Release.id).first()
+               or Release.query.join(Format).filter(Format.discogs_release_id == discogs_id)
+                                .order_by(Release.id).first())
+    if not release and master_id:
+        release = (Release.query.filter_by(master_id=master_id)
+                   .order_by(Release.hidden.is_(True), Release.id).first())
 
     if not release:
         release = Release(
