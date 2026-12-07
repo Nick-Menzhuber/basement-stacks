@@ -17,7 +17,7 @@ class Artist(db.Model):
     image_url = db.Column(db.String(500), nullable=True)
     videos = db.Column(db.Text, nullable=True)
     birthday = db.Column(db.Date)
-    hidden = db.Column(db.Boolean, nullable=True)
+    hidden = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     primary_artist_id = db.Column(db.Integer, db.ForeignKey('artists.id'), nullable=True)
     display_name = db.Column(db.String(200), nullable=True)
     musicbrainz_id = db.Column(db.String(36), nullable=True)
@@ -76,6 +76,9 @@ class Format(db.Model):
     release_id = db.Column(db.Integer, db.ForeignKey('releases.id'), nullable=False)
     format_name = db.Column(db.String(50), nullable=False)
     discogs_release_id = db.Column(db.String(50), nullable=True)
+    # This copy's own tracklist, saved by the sync or on first view of its
+    # format page, so the page doesn't ask Discogs every time
+    tracklist = db.Column(db.Text, nullable=True)
 
     release = db.relationship('Release', backref=db.backref('formats', lazy=True))
 

@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from datetime import datetime
 from app import app, db
 from models import Artist, Release, Format, Membership
+from discogs_markup import resolve_ids
 
 load_dotenv()
 
@@ -22,20 +23,18 @@ headers = {
 def clean_artist_name(name):
     return re.sub(r'\s*\(\d+\)\s*$', '', name).strip()
 
-def clean_discogs_markup(text):
-    if not text:
-        return None
-    # Remove [a=Artist Name] style links, keep the name
-    text = re.sub(r'\[a\d*=([^\]]+)\]', r'\1', text)
-    # Remove [m=12345] master links entirely
-    text = re.sub(r'\[m=\d+\]', '', text)
-    # Remove [l=12345] label links entirely  
-    text = re.sub(r'\[l=\d+\]', '', text)
-    # Remove [url=...][/url] style links, keep the text
-    text = re.sub(r'\[url=[^\]]+\]([^\[]+)\[\/url\]', r'\1', text)
-    # Remove [r=12345] release links entirely
-    text = re.sub(r'\[r=\d+\]', '', text)
-    return text.strip()
+_discogs_names = {}
+
+def discogs_name(kind, id_):
+    """Name/title for a bare Discogs id in profile markup, asked once per sync run."""
+    key = (kind, id_)
+    if key not in _discogs_names:
+        path = {'a': 'artists', 'l': 'labels', 'r': 'releases', 'm': 'masters'}[kind]
+        response = requests.get(f'https://api.discogs.com/{path}/{id_}', headers=headers)
+        data = response.json() if response.status_code == 200 else {}
+        _discogs_names[key] = data.get('name') or data.get('title')
+        time.sleep(1)
+    return _discogs_names[key]
 
 def normalize_search(text):
     if not text:
@@ -54,7 +53,9 @@ def sync_artist(artist):
     data = response.json()
     
     # Profile and URLs
-    artist.profile = clean_discogs_markup(data.get('profile', None))
+    # Keep Discogs' markup (rendered on the page by discogs_markup.render), but swap
+    # bare ids for names now, while we can ask the API
+    artist.profile = resolve_ids(data.get('profile') or None, discogs_name)
     artist.urls = json.dumps(data.get('urls', []))
     artist.videos = json.dumps(data.get('videos', []))
     
@@ -210,9 +211,13 @@ def sync_item(item):
             new_format = Format(
                 release_id=release.id,
                 format_name=format_name,
-                discogs_release_id=discogs_id
+                discogs_release_id=discogs_id,
+                tracklist=individual_tracklist_json
             )
             db.session.add(new_format)
+        elif existing.discogs_release_id == discogs_id and individual_tracklist_json:
+            # Already fetched this copy above, so keep its tracklist fresh for free
+            existing.tracklist = individual_tracklist_json
 
     db.session.commit()
 

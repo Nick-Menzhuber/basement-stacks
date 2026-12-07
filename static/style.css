@@ -621,6 +621,19 @@ body {
     max-width: 600px;
 }
 
+/* Artists, records and sites linked from a Discogs profile */
+.artist-profile a {
+    color: #dddddd;
+    text-decoration: underline;
+    text-decoration-color: #555555;
+    text-underline-offset: 3px;
+}
+
+.artist-profile a:hover {
+    color: #f0f0f0;
+    text-decoration-color: #aaaaaa;
+}
+
 .artist-url {
     color: #f0f0f0;
     font-size: 0.85rem;

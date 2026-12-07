@@ -43,17 +43,8 @@ def from_json_filter(value):
 
 @app.template_filter('clean_discogs')
 def clean_discogs_markup(text):
-    if not text:
-        return text
-    # [a=Artist Name] or [a123=Artist Name] → Artist Name
-    text = re.sub(r'\[a\d*=([^\]]+)\]', lambda m: m.group(1).title(), text)
-    # [l=Label Name] → Label Name
-    text = re.sub(r'\[l=([^\]]+)\]', r'\1', text)
-    # TODO: [m=123456] → look up master release title, link internally or via Discogs
-    text = re.sub(r'\[m=\d+\]', '', text)
-    # [url=...]display[/url] → display
-    text = re.sub(r'\[url=[^\]]*\]([^\[]*)\[/url\]', r'\1', text)
-    return text
+    from discogs_markup import render
+    return render(text)
 
 @app.route('/')
 def welcome():
@@ -288,6 +279,34 @@ def artist_detail(id):
                          members=members,
                          member_releases=member_releases)
 
+def format_tracklist(fmt):
+    """This copy's tracklist: saved if we have it, else fetched from Discogs once and saved."""
+    if fmt.tracklist:
+        try:
+            return json.loads(fmt.tracklist)
+        except ValueError:
+            pass
+    if not fmt.discogs_release_id:
+        return []
+
+    import requests
+    headers = {
+        'Authorization': f'Discogs token={os.getenv("DISCOGS_TOKEN")}',
+        'User-Agent': 'BasementStacks/1.0'
+    }
+    url = f'https://api.discogs.com/releases/{fmt.discogs_release_id}'
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+    except requests.RequestException:
+        return []  # Discogs unreachable: show the page without a tracklist, try again next view
+    if response.status_code != 200:
+        return []
+
+    tracklist = response.json().get('tracklist', [])
+    fmt.tracklist = json.dumps(tracklist)
+    db.session.commit()
+    return tracklist
+
 @app.route('/release/<int:id>/<format_slug>')
 def release_detail_format(id, format_slug):
     format_map = {
@@ -304,26 +323,13 @@ def release_detail_format(id, format_slug):
         format_name=format_name
     ).first_or_404()
 
-    # Fetch the format-specific tracklist from Discogs
-    tracklist = []
-    if fmt.discogs_release_id:
-        import requests
-        token = os.getenv('DISCOGS_TOKEN')
-        headers = {
-            'Authorization': f'Discogs token={token}',
-            'User-Agent': 'BasementStacks/1.0'
-        }
-        url = f'https://api.discogs.com/releases/{fmt.discogs_release_id}'
-        response = requests.get(url, headers=headers)
-        if response.status_code == 200:
-            data = response.json()
-            tracklist = data.get('tracklist', [])
+    tracklist = format_tracklist(fmt)
     
     return render_template('release.html', release=release, tracklist=tracklist, active_format=format_name)
 
 @app.route('/api/releases/count')
 def api_releases_count():
-    total = Release.query.filter(Release.hidden == False).count()
+    total = Release.query.join(Artist).filter(Release.hidden == False, Artist.hidden == False).count()
     per_page = 30
     total_pages = (total + per_page - 1) // per_page
     return jsonify({'total_pages': total_pages})
