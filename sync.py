@@ -118,6 +118,11 @@ def sync_artist(artist):
     time.sleep(1)
 
 
+# Unattended runs (the nightly sync) remove at most this many on their own.
+# More than that is more likely a Discogs hiccup than a sold-off shelf, so it
+# waits for a run by hand.
+MAX_UNATTENDED_REMOVALS = 25
+
 # What this run saw in the Discogs collection, for pruning what's gone
 seen_releases = set()   # Release.id
 seen_copies = {}        # (Release.id, format_name) -> [Discogs release ids of copies]
@@ -230,11 +235,15 @@ def sync_item(item):
     db.session.commit()
 
 def prune_removed(assume_yes=False):
-    """Remove what's no longer in the Discogs collection. Asks first.
+    """Remove what's no longer in the Discogs collection.
 
     A format goes when no copy in the collection backs it (Anthology 3 loses its
     vinyl but keeps its CD). A release goes when no copy of it is left at all.
     Only call this after the whole collection was fetched.
+
+    Run by hand, it lists them and asks. Run unattended (no terminal, e.g. the
+    nightly job), it removes up to MAX_UNATTENDED_REMOVALS and logs them, and
+    leaves bigger batches for a run by hand. --yes removes without asking.
     """
     stale_formats = [f for f in Format.query.all()
                      if (f.release_id, f.format_name) not in seen_copies
@@ -264,11 +273,19 @@ def prune_removed(assume_yes=False):
     for f in stale_formats:
         r = f.release
         print(f'  #{r.id}  {r.artist.name} – {r.title}  ({f.format_name} copy only)')
-    if not assume_yes:
-        answer = input(f'Remove these {len(stale_releases) + len(stale_formats)}? [y/N] ')
+    total = len(stale_releases) + len(stale_formats)
+    if assume_yes:
+        pass
+    elif sys.stdin.isatty():
+        answer = input(f'Remove these {total}? [y/N] ')
         if answer.strip().lower() not in ('y', 'yes'):
             print('Left everything in place.')
             return
+    elif total > MAX_UNATTENDED_REMOVALS:
+        print(f'WARNING: {total} to remove is more than an unattended run will do on its own '
+              f'({MAX_UNATTENDED_REMOVALS}). Left everything in place: run `python sync.py` by hand '
+              f'to review the list, or `python sync.py --yes` to remove them all.')
+        return
 
     for f in stale_formats:
         db.session.delete(f)
