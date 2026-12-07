@@ -1,5 +1,6 @@
 import requests
 import re
+import sys
 import os
 import time 
 import json
@@ -7,7 +8,7 @@ import unicodedata
 from dotenv import load_dotenv
 from datetime import datetime
 from app import app, db
-from models import Artist, Release, Format, Membership
+from models import Artist, Release, Format, Membership, ArtistAppearance
 from discogs_markup import resolve_ids
 
 load_dotenv()
@@ -117,6 +118,11 @@ def sync_artist(artist):
     time.sleep(1)
 
 
+# What this run saw in the Discogs collection, for pruning what's gone
+seen_releases = set()   # Release.id
+seen_copies = {}        # (Release.id, format_name) -> [Discogs release ids of copies]
+
+
 def sync_item(item):
     basic = item['basic_information']
     discogs_id = str(item['id'])
@@ -205,7 +211,9 @@ def sync_item(item):
             approved_formats.add('CD')
         # Everything else (Box Set, DVD, All Media, etc.) is ignored
 
+    seen_releases.add(release.id)
     for format_name in approved_formats:
+        seen_copies.setdefault((release.id, format_name), []).append(discogs_id)
         existing = Format.query.filter_by(release_id=release.id, format_name=format_name).first()
         if not existing:
             new_format = Format(
@@ -221,22 +229,88 @@ def sync_item(item):
 
     db.session.commit()
 
-def sync_collection():
+def prune_removed(assume_yes=False):
+    """Remove what's no longer in the Discogs collection. Asks first.
+
+    A format goes when no copy in the collection backs it (Anthology 3 loses its
+    vinyl but keeps its CD). A release goes when no copy of it is left at all.
+    Only call this after the whole collection was fetched.
+    """
+    stale_formats = [f for f in Format.query.all()
+                     if (f.release_id, f.format_name) not in seen_copies
+                     and f.release_id in seen_releases]
+    stale_releases = (Release.query
+                      .filter(Release.discogs_id.isnot(None))   # only ever prune what a sync made
+                      .filter(Release.id.notin_(seen_releases))
+                      .order_by(Release.id).all())
+
+    # A format we keep may point at a copy that's gone (you swapped pressings):
+    # point it at one you still own, and let its tracklist refetch
+    for f in Format.query.filter(Format.release_id.in_(seen_releases)).all():
+        copies = seen_copies.get((f.release_id, f.format_name))
+        if copies and f.discogs_release_id not in copies:
+            f.discogs_release_id = copies[0]
+            f.tracklist = None
+    db.session.commit()
+
+    if not stale_formats and not stale_releases:
+        print('Nothing to remove: the database matches your Discogs collection.')
+        return
+
+    print()
+    print('No longer in your Discogs collection:')
+    for r in stale_releases:
+        print(f'  #{r.id}  {r.artist.name} – {r.title}  (whole release)')
+    for f in stale_formats:
+        r = f.release
+        print(f'  #{r.id}  {r.artist.name} – {r.title}  ({f.format_name} copy only)')
+    if not assume_yes:
+        answer = input(f'Remove these {len(stale_releases) + len(stale_formats)}? [y/N] ')
+        if answer.strip().lower() not in ('y', 'yes'):
+            print('Left everything in place.')
+            return
+
+    for f in stale_formats:
+        db.session.delete(f)
+    for r in stale_releases:
+        ArtistAppearance.query.filter_by(release_id=r.id).delete()
+        Format.query.filter_by(release_id=r.id).delete()
+        db.session.delete(r)
+    db.session.commit()
+    print(f'Removed {len(stale_releases)} releases and {len(stale_formats)} format copies.')
+
+
+def sync_collection(assume_yes=False):
     page = 1
     total_pages = 1
+    expected = synced = 0
+    complete = True
 
     while page <= total_pages:
         url = f'https://api.discogs.com/users/{username}/collection/folders/0/releases?page={page}&per_page=100'
         response = requests.get(url, headers=headers)
+        if response.status_code != 200:
+            print(f'Discogs returned {response.status_code} on page {page}; stopping here.')
+            complete = False
+            break
         data = response.json()
 
         total_pages = data['pagination']['pages']
+        expected = data['pagination']['items']
         print(f"Syncing page {page} of {total_pages}...")
 
         for item in data['releases']:
             sync_item(item)
+            synced += 1
 
         page += 1
+
+    # Pruning on a partial (or empty: wrong username?) download would delete
+    # records you still own
+    if complete and synced and synced == expected:
+        prune_removed(assume_yes)
+    else:
+        print(f'Only got {synced} of {expected} items from Discogs, so nothing was removed this run.')
 
     print("Syncing artist data...")
     artists = Artist.query.join(Release).filter(
@@ -250,4 +324,4 @@ def sync_collection():
 
 if __name__ == '__main__':
     with app.app_context():
-        sync_collection()
+        sync_collection(assume_yes='--yes' in sys.argv)
