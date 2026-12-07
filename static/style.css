@@ -721,3 +721,154 @@ body {
     background: #555555;
     border-radius: 3px;
 }
+/* =====================
+   COLLECTION COUNT (header)
+   ===================== */
+
+#collection-count {
+    font-size: 0.8rem;
+    color: #666666;
+    letter-spacing: 0.02em;
+    margin-top: -6px;
+}
+
+#collection-count span {
+    white-space: nowrap;
+}
+
+/* Prev/next letter buttons under the records: phones only (desktop has edge tabs) */
+#letter-footer {
+    display: none;
+}
+
+/* =====================
+   PHONES
+   Desktop layout above is untouched; this only tightens things on small screens.
+   ===================== */
+
+@media (max-width: 640px) {
+    body {
+        padding: 12px;
+    }
+
+    #header {
+        padding: 8px 4px 4px;
+    }
+
+    #header h1 {
+        font-size: 1.7rem;
+        line-height: 1.15;
+        margin: 0 0 8px;
+    }
+
+    #header p {
+        margin: 0 0 6px;
+    }
+
+    #collection-count {
+        margin-top: 0;
+    }
+
+    #controls {
+        padding: 10px 4px 8px;
+    }
+
+    #search-row {
+        gap: 8px;
+    }
+
+    #search-bar {
+        font-size: 16px;  /* 16px+ stops iOS zooming in when you tap the box */
+    }
+
+    #toggle-sort {
+        padding: 8px 14px;
+        white-space: nowrap;
+    }
+
+    /* Scope pills and format: one row; the pills scroll sideways if they must */
+    #search-controls {
+        gap: 8px;
+    }
+
+    #search-scope {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    #search-scope::-webkit-scrollbar {
+        display: none;
+    }
+
+    .scope-pill, #format-pill {
+        white-space: nowrap;
+        flex: 0 0 auto;
+        padding: 6px 12px;
+    }
+
+    /* Letter tabs: a single row you swipe, stuck to the top while you scroll */
+    #letter-nav {
+        justify-content: flex-start;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: #1a1a1a;
+        margin: 0 -12px 12px;
+        padding: 6px 12px;
+        border-bottom: 1px solid #2a2a2a;
+    }
+
+    #letter-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .letter-tab {
+        flex: 0 0 auto;
+        min-width: 38px;
+        min-height: 38px;
+        font-size: 1rem;
+        padding: 4px 6px;
+    }
+
+    /* The hover-to-reveal edge tabs need a mouse: swipe and the footer replace them */
+    .letter-edge-tab {
+        display: none !important;
+    }
+
+    .collection {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 16px 12px;
+    }
+
+    /* Square covers at any column width (the desktop wrapper is a fixed 150px tall) */
+    .cover-wrapper {
+        height: auto;
+        aspect-ratio: 1;
+    }
+
+    .format-icon {
+        width: 20px;
+        height: 20px;
+    }
+
+    #letter-footer {
+        display: flex;
+        justify-content: space-between;
+        padding: 24px 0 8px;
+    }
+
+    .letter-step {
+        background: transparent;
+        border: 1px solid #555555;
+        color: #cccccc;
+        font-family: 'Fraunces', serif;
+        font-size: 1rem;
+        padding: 10px 22px;
+        border-radius: 22px;
+    }
+}

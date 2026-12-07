@@ -55,8 +55,61 @@ async function showLetter(index) {
     document.querySelectorAll('.letter-tab').forEach(tab => {
         tab.classList.toggle('active', parseInt(tab.dataset.index) === index);
     });
+    centerActiveTab();
     updateEdgeTabs();
 }
+
+// On phones the letter row scrolls sideways: keep the current letter in view.
+// (Scrolls the row only, never the page.)
+function centerActiveTab() {
+    const nav = document.getElementById('letter-nav');
+    const tab = nav && nav.querySelector('.letter-tab.active');
+    if (!tab || nav.scrollWidth <= nav.clientWidth) return;
+    nav.scrollTo({
+        left: tab.offsetLeft - nav.clientWidth / 2 + tab.offsetWidth / 2,
+        behavior: 'smooth'
+    });
+}
+
+// "← B   C →" under the records, for phones, where the edge tabs don't fit
+function updateLetterFooter() {
+    const footer = document.getElementById('letter-footer');
+    if (!footer) return;
+    if (!isLetterNavActive() || isSearching) {
+        footer.innerHTML = '';
+        return;
+    }
+    const prev = letterOrder[currentLetterIndex - 1];
+    const next = letterOrder[currentLetterIndex + 1];
+    footer.innerHTML =
+        (prev ? `<button class="letter-step" data-step="-1">← ${prev}</button>` : '<span></span>') +
+        (next ? `<button class="letter-step" data-step="1">${next} →</button>` : '<span></span>');
+}
+
+document.getElementById('letter-footer').addEventListener('click', function (e) {
+    const btn = e.target.closest('.letter-step');
+    if (btn) navigateToLetter(currentLetterIndex + parseInt(btn.dataset.step));
+});
+
+// Swipe left/right across the records to change letters (phones)
+(function () {
+    const collection = document.getElementById('collection');
+    let startX = null, startY = null;
+    collection.addEventListener('touchstart', function (e) {
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+    }, { passive: true });
+    collection.addEventListener('touchend', function (e) {
+        if (startX === null) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        startX = null;
+        // a clear sideways swipe, not a scroll
+        if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
+        if (!isLetterNavActive() || isSearching) return;
+        navigateToLetter(currentLetterIndex + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+})();
 
 function updateEdgeTabs() {
     const prevTab = document.getElementById('prev-letter-tab');
@@ -65,6 +118,7 @@ function updateEdgeTabs() {
     if (!isLetterNavActive()) {
         prevTab.style.display = 'none';
         nextTab.style.display = 'none';
+        updateLetterFooter();
         return;
     }
     
@@ -76,9 +130,17 @@ function updateEdgeTabs() {
     
     prevTab.textContent = prevLetter || '';
     nextTab.textContent = nextLetter || '';
+    updateLetterFooter();
 }
 
 function navigateToLetter(index) {
+    if (index < 0 || index >= letterOrder.length) return;
+    // Changing letters from far down the page: go back to the top of the records.
+    // Measured from the grid, since on phones the letter row sticks to the top.
+    const nav = document.getElementById('letter-nav');
+    const collection = document.getElementById('collection');
+    const top = collection.getBoundingClientRect().top + window.scrollY - nav.offsetHeight - 10;
+    if (window.scrollY > top + 1) window.scrollTo({ top: top, behavior: 'smooth' });
     showLetter(index);
 }
 
@@ -298,6 +360,7 @@ function insertWrapDivider(){
 
 function runSearch(query) {
     isSearching = true;
+    updateLetterFooter();
     document.getElementById('letter-nav').style.display = 'none';
     fetch(`/api/search?q=${encodeURIComponent(query)}&scope=${searchScope}&format=${activeFormat}`)
         .then(response => response.json())

@@ -49,7 +49,23 @@ def clean_discogs_markup(text):
 @app.route('/')
 def welcome():
     releases = Release.query.join(Artist).order_by(Artist.sort_name, Release.release_year).limit(10).all()
-    return render_template('index.html', releases=releases)
+    return render_template('index.html', releases=releases, format_counts=format_counts())
+
+# How the header names each format, in the order it lists them
+FORMAT_COUNT_LABELS = [('Vinyl', 'LPs'), ('CD', 'CDs'), ('Cassette', 'tapes'), ('7"', '45s')]
+
+def format_counts():
+    """Copies on the shelf per format, e.g. [('950', 'LPs'), ...], for the header.
+
+    Counts what the site shows (no hidden releases or artists). A release you own
+    on both vinyl and CD counts once in each.
+    """
+    rows = db.session.query(Format.format_name, db.func.count(Format.id)) \
+        .join(Release, Format.release_id == Release.id).join(Artist) \
+        .filter(Release.hidden == False, Artist.hidden == False) \
+        .group_by(Format.format_name).all()
+    counts = dict(rows)
+    return [(f'{counts[name]:,}', label) for name, label in FORMAT_COUNT_LABELS if counts.get(name)]
 
 @app.route('/api/releases')
 def api_releases():
