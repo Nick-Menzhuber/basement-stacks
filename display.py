@@ -3,6 +3,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 
+from credits import credit_text
 from models import db, Release, Artist, Game, DisplayState, Announcement, DisplaySetting
 
 # A "now playing" record goes stale after this long without a change, and the
@@ -52,7 +53,7 @@ def release_payload(release):
         'kind': 'release',
         'id': release.id,
         'title': release.title,
-        'artist': release.artist.display_name or release.artist.name,
+        'artist': credit_text(release),
         'release_year': release.release_year,
         'cover_image_url': release.custom_cover_image_url or release.cover_image_url,
         'formats': [f.format_name for f in release.formats],

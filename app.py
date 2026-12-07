@@ -1,6 +1,7 @@
 from flask import Flask, render_template, jsonify, request, json
 from sqlalchemy import case
 from models import db, Release, Artist, Format, ArtistAppearance, Membership
+from credits import credit_parts, credit_html, credited_releases
 from dotenv import load_dotenv
 from datetime import date
 load_dotenv()
@@ -33,6 +34,8 @@ def normalize_search(text):
     if not text:
         return None
     return unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('ascii').lower()
+
+app.jinja_env.globals['credit_html'] = credit_html
 
 @app.template_filter('from_json')
 def from_json_filter(value):
@@ -96,6 +99,7 @@ def api_releases():
         'short_title': r.short_title,
         'artist_id': r.artist.id,
         'artist': r.artist.name,
+        'credit': credit_parts(r),
         'sort_name': r.artist.sort_name,
         'cover_image_url': r.cover_image_url,
         'custom_cover_image_url': r.custom_cover_image_url,
@@ -183,6 +187,7 @@ def api_search():
         'short_title': r.short_title,
         'artist_id': r.artist.id,
         'artist': r.artist.name,
+        'credit': credit_parts(r),
         'cover_image_url': r.cover_image_url,
         'custom_cover_image_url': r.custom_cover_image_url,
         'release_year': r.release_year,
@@ -210,6 +215,16 @@ def artist_detail(id):
         Release.artist_id.in_(artist_ids)
     ).order_by(Release.release_year, Release.sort_order).all()
     
+    # Releases filed under someone else that credit this artist too
+    credit_artists = [artist] + list(artist.aliases)
+    collab_releases_credited = credited_releases(
+        artist_ids,
+        [a.discogs_artist_id for a in credit_artists if a.discogs_artist_id],
+        [a.name for a in credit_artists])
+    if collab_releases_credited:
+        releases = sorted(releases + collab_releases_credited,
+                          key=lambda r: (r.release_year or 0, r.sort_order or 0))
+
     appearances = ArtistAppearance.query.filter_by(artist_id=artist.id).all()
     
     def member_has_collection_overlap(member_artist, group_id):
@@ -289,7 +304,8 @@ def artist_detail(id):
                     member_releases.append((member, r))
         random.shuffle(member_releases)
     
-    return render_template('artist.html', artist=artist, releases=releases, 
+    return render_template('artist.html', artist=artist, releases=releases,
+                         own_artist_ids=artist_ids,
                          appearance_releases=appearance_releases, 
                          member_groups=member_groups,
                          members=members,
@@ -427,6 +443,7 @@ def api_releases_by_letter():
         'short_title': r.short_title,
         'artist_id': r.artist.id,
         'artist': r.artist.name,
+        'credit': credit_parts(r),
         'sort_name': r.artist.sort_name,
         'cover_image_url': r.cover_image_url,
         'custom_cover_image_url': r.custom_cover_image_url,

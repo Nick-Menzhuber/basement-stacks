@@ -8,7 +8,7 @@ import unicodedata
 from dotenv import load_dotenv
 from datetime import datetime
 from app import app, db
-from models import Artist, Release, Format, Membership, ArtistAppearance
+from models import Artist, Release, Format, Membership, ArtistAppearance, ReleaseCredit
 from discogs_markup import resolve_ids
 
 load_dotenv()
@@ -222,6 +222,11 @@ def sync_item(item):
             approved_formats.add('CD')
         # Everything else (Box Set, DVD, All Media, etc.) is ignored
 
+    # Who's credited, when Discogs lists more than one artist. Taken from the
+    # copy the release was made from (or any copy, until it has some).
+    if discogs_id == release.discogs_id or not release.credits:
+        save_credits(release, basic.get('artists', []))
+
     seen_releases.add(release.id)
     for format_name in approved_formats:
         seen_copies.setdefault((release.id, format_name), []).append(discogs_id)
@@ -239,6 +244,17 @@ def sync_item(item):
             existing.tracklist = individual_tracklist_json
 
     db.session.commit()
+
+def save_credits(release, artists):
+    wanted = [(clean_artist_name(a['name']), str(a.get('id') or '') or None, (a.get('join') or '').strip() or None)
+              for a in artists] if len(artists) > 1 else []
+    have = [(c.name, c.discogs_artist_id, c.join_text) for c in release.credits]
+    if wanted == have:
+        return
+    release.credits.clear()
+    for i, (name, artist_id, join) in enumerate(wanted):
+        release.credits.append(ReleaseCredit(position=i, name=name, discogs_artist_id=artist_id, join_text=join))
+
 
 def prune_removed(assume_yes=False):
     """Remove what's no longer in the Discogs collection.

@@ -92,6 +92,23 @@ class ArtistAppearance(db.Model):
     artist = db.relationship('Artist', backref=db.backref('appearances', lazy=True))
     release = db.relationship('Release', backref=db.backref('appearing_artists', lazy=True))
 
+class ReleaseCredit(db.Model):
+    """An artist credited on a release Discogs lists under more than one artist
+    (Mary Chapin Carpenter & The Mountain Goats). The release stays filed under
+    its first artist; these drive the credit line and the other artists' pages."""
+    __tablename__ = 'release_credits'
+
+    id = db.Column(db.Integer, primary_key=True)
+    release_id = db.Column(db.Integer, db.ForeignKey('releases.id'), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False)
+    name = db.Column(db.String(300), nullable=False)
+    discogs_artist_id = db.Column(db.String(50), nullable=True, index=True)
+    join_text = db.Column(db.String(50), nullable=True)   # what follows this name: '&', ',', 'And'
+
+    release = db.relationship('Release', backref=db.backref(
+        'credits', lazy=True, order_by='ReleaseCredit.position', cascade='all, delete-orphan'))
+
+
 class DiscographyExclusion(db.Model):
     __tablename__ = 'discography_exclusions'
 

@@ -313,6 +313,16 @@ document.querySelectorAll('.format-option').forEach(option => {
     });
 });
 
+function creditLinks(release) {
+    const parts = release.credit && release.credit.length
+        ? release.credit
+        : [{ name: release.artist, artist_id: release.artist_id, join: '' }];
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    return parts.map(p => (p.artist_id
+        ? `<a href="/artist/${p.artist_id}" class="artist-link" onclick="event.stopPropagation()">${esc(p.name)}</a>`
+        : esc(p.name)) + esc(p.join)).join('');
+}
+
 function appendRelease(release) {
     const collection = document.getElementById('collection');
     const div = document.createElement('div');
@@ -328,7 +338,7 @@ function appendRelease(release) {
             <div class="format-icons">${icons}</div>
         </div>
         <h2>${displayTitle}</h2>
-        <p class="release-artist"><a href="/artist/${release.artist_id}" class="artist-link">${release.artist}</a>${release.release_year ? ' · <span class="release-year">' + release.release_year + '</span>' : ''}</p>
+        <p class="release-artist">${creditLinks(release)}${release.release_year ? ' · <span class="release-year">' + release.release_year + '</span>' : ''}</p>
     `;
     collection.appendChild(div);
     div.addEventListener('click', () => {

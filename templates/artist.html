@@ -59,7 +59,7 @@
                     </div>
                 </div>
                 <p class="shelf-title">{{ release.title }}</p>
-                <p class="shelf-year">{{ release.release_year or '' }}</p>
+                <p class="shelf-year">{% if release.artist_id not in own_artist_ids %}with {{ release.artist.display_name or release.artist.name }}{% if release.release_year %} · {% endif %}{% endif %}{{ release.release_year or '' }}</p>
             </a>
             {% endfor %}
         </div>
