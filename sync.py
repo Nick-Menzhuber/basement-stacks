@@ -66,54 +66,8 @@ def sync_artist(artist):
     if primary:
         artist.image_url = primary['uri']
     
-    # Members (for bands)
-    for member in data.get('members', []):
-        member_name = clean_artist_name(member['name'])
-        member_artist = Artist.query.filter_by(discogs_artist_id=str(member['id'])).first()
-        if not member_artist:
-            member_artist = Artist(
-                name=member_name,
-                sort_name=member_name,
-                discogs_artist_id=str(member['id'])
-            )
-            db.session.add(member_artist)
-            db.session.flush()
-        
-        existing = Membership.query.filter_by(
-            artist_id=member_artist.id,
-            group_id=artist.id
-        ).first()
-        if not existing:
-            membership = Membership(
-                artist_id=member_artist.id,
-                group_id=artist.id
-            )
-            db.session.add(membership)
-    
-    # Groups (for solo artists)
-    for group in data.get('groups', []):
-        group_name = clean_artist_name(group['name'])
-        group_artist = Artist.query.filter_by(discogs_artist_id=str(group['id'])).first()
-        if not group_artist:
-            group_artist = Artist(
-                name=group_name,
-                sort_name=group_name,
-                discogs_artist_id=str(group['id'])
-            )
-            db.session.add(group_artist)
-            db.session.flush()
-        
-        existing = Membership.query.filter_by(
-            artist_id=artist.id,
-            group_id=group_artist.id
-        ).first()
-        if not existing:
-            membership = Membership(
-                artist_id=artist.id,
-                group_id=group_artist.id
-            )
-            db.session.add(membership)
-    
+    # Band members come from MusicBrainz now (members.py, run below)
+
     db.session.commit()
     time.sleep(1)
 
@@ -358,6 +312,9 @@ def sync_collection(assume_yes=False):
     for i, artist in enumerate(artists):
         print(f"Syncing artist {i+1} of {len(artists)}: {artist.name}")
         sync_artist(artist)
+
+    import members
+    members.run()
 
     print("Sync complete!")
 

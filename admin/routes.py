@@ -200,163 +200,102 @@ def fetch_artist_discogs(id):
         'profile': artist.profile
     })
 
-import time
+# ---- Band members (MusicBrainz) ----
+import json as _json
+import members as band_members
+from models import MemberSetting, MemberStint, MusicBrainzLink
+
+
+def _members_state(artist):
+    link = artist.mb_link
+    rows = []
+    for m in Membership.query.filter_by(group_id=artist.id).all():
+        setting = db.session.get(MemberSetting, (artist.id, m.artist_id))
+        stints = MemberStint.query.filter_by(group_id=artist.id, artist_id=m.artist_id) \
+            .order_by(MemberStint.begin_year).all()
+        rows.append({
+            'artist_id': m.artist_id,
+            'name': m.artist.display_name or m.artist.name,
+            'years': ', '.join(f"{s.begin_year or '?'}–{s.end_year or ''}" for s in stints),
+            'setting': setting.setting if setting else 'auto',
+            'shown': band_members.shown_in_band(m.artist_id, artist.id),
+            'has_records': Release.query.filter_by(artist_id=m.artist_id, hidden=False).first() is not None,
+        })
+    rows.sort(key=lambda r: (not r['shown'], r['name'].lower()))
+    return jsonify({
+        'musicbrainz_id': artist.musicbrainz_id,
+        'status': link.status if link else None,
+        'source': link.members_source if link else None,
+        'checked_at': link.checked_at.strftime('%b %-d, %Y') if link else None,
+        'candidates': _json.loads(link.candidates) if link and link.candidates else [],
+        'members': rows,
+    })
+
+
+@admin_bp.route('/api/artists/<int:id>/members')
+@login_required
+def artist_members(id):
+    return _members_state(db.get_or_404(Artist, id))
+
 
 @admin_bp.route('/api/artists/<int:id>/fetch-musicbrainz', methods=['POST'])
 @login_required
 def fetch_artist_musicbrainz(id):
+    """Refresh now: match if need be, then pull members."""
     artist = db.get_or_404(Artist, id)
-    from datetime import date
-    
-    headers = {
-        'User-Agent': 'BasementStacks/1.0 (nickmenzhuber@gmail.com)'
-    }
-    
-    # Step 1: Find or confirm MBID
-    if artist.musicbrainz_id:
-        mbid = artist.musicbrainz_id
-    else:
-        response = http_requests.get(
-            'https://musicbrainz.org/ws/2/artist',
-            headers=headers,
-            params={'query': f'artist:"{artist.name}"', 'fmt': 'json', 'limit': 5}
-        )
-        candidates = response.json().get('artists', [])
-        if not candidates:
-            return jsonify({'error': 'No MusicBrainz matches found', 'candidates': []})
-        
-        if len(candidates) == 1 or candidates[0]['score'] == 100:
-            mbid = candidates[0]['id']
-            artist.musicbrainz_id = mbid
-            db.session.commit()
-        else:
-            return jsonify({
-                'needs_selection': True,
-                'candidates': [{
-                    'id': c['id'],
-                    'name': c['name'],
-                    'disambiguation': c.get('disambiguation', ''),
-                    'country': c.get('country', ''),
-                    'score': c['score']
-                } for c in candidates]
-            })
-    
-    # Step 2: Fetch artist relationships
-    time.sleep(1)
-    response = http_requests.get(
-        f'https://musicbrainz.org/ws/2/artist/{mbid}',
-        headers=headers,
-        params={'inc': 'artist-rels', 'fmt': 'json'}
-    )
-    data = response.json()
-    
-    # Helper to parse partial dates
-    def parse_mb_date(date_str):
-        if not date_str:
-            return None
-        parts = date_str.split('-')
-        try:
-            year = int(parts[0])
-            month = int(parts[1]) if len(parts) > 1 else 1
-            day = int(parts[2]) if len(parts) > 2 else 1
-            return date(year, month, day)
-        except (ValueError, IndexError):
-            return None
-    
-    # Step 3: MusicBrainz is now source of truth for membership
-    members_updated = 0
-    mb_member_mbrids = set()
-    
-    for rel in data.get('relations', []):
-        if rel.get('type') == 'member of band' and rel.get('direction') == 'backward':
-            member_name = rel['artist']['name']
-            member_mbid = rel['artist']['id']
-            begin = rel.get('begin')
-            end = rel.get('end')
-            is_current = not rel.get('ended', False)
-            
-            mb_member_mbrids.add(member_mbid)
-            
-            # Find or create member artist
-            member = Artist.query.filter(
-                db.or_(
-                    Artist.musicbrainz_id == member_mbid,
-                    Artist.name == member_name
-                )
-            ).first()
-            
-            if not member:
-                # Create new artist with just name + MBID
-                member = Artist(
-                    name=member_name,
-                    sort_name=member_name,
-                    musicbrainz_id=member_mbid,
-                    hidden=False
-                )
-                db.session.add(member)
-                db.session.flush()
-            else:
-                if not member.musicbrainz_id:
-                    member.musicbrainz_id = member_mbid
-            
-            # Find or create membership
-            membership = Membership.query.filter_by(
-                artist_id=member.id,
-                group_id=artist.id
-            ).first()
-            
-            if not membership:
-                membership = Membership(
-                    artist_id=member.id,
-                    group_id=artist.id
-                )
-                db.session.add(membership)
-            
-            # Update dates from MB
-            new_begin = parse_mb_date(begin)
-            new_end = parse_mb_date(end)
-            
-            # Take earliest begin and latest end (handles rejoining members)
-            if new_begin and (not membership.begin_date or new_begin < membership.begin_date):
-                membership.begin_date = new_begin
-            if new_end and (not membership.end_date or new_end > membership.end_date):
-                membership.end_date = new_end
-            membership.is_current = is_current
-            members_updated += 1
-    
-    # Identify orphaned memberships (in our DB but not in MB)
-    orphaned = []
-    for m in Membership.query.filter_by(group_id=artist.id).all():
-        if m.artist.musicbrainz_id and m.artist.musicbrainz_id not in mb_member_mbrids:
-            orphaned.append(m.artist.name)
-       
     try:
-        db.session.commit()
-    except Exception as e:
-        print(f"MB fetch commit failed: {e}")
+        band_members.refresh(artist)
+    except band_members.MusicBrainzUnavailable:
         db.session.rollback()
-        return jsonify({'error': 'Database commit failed'}), 500
+        return jsonify({'error': 'MusicBrainz is busy right now, try again in a minute'}), 503
+    return _members_state(artist)
 
-    return jsonify({
-        'success': True,
-        'mbid': mbid,
-        'members_updated': members_updated,
-        'members_orphaned': len(orphaned),
-        'orphaned_names': orphaned,
-        'name': data.get('name')
-    })
 
 @admin_bp.route('/api/artists/<int:id>/set-musicbrainz', methods=['POST'])
 @login_required
 def set_artist_musicbrainz(id):
+    """You picked a match (or pasted an MBID)."""
     artist = db.get_or_404(Artist, id)
-    data = request.get_json()
-    mbid = data.get('mbid')
-    if not mbid:
-        return jsonify({'error': 'No MBID provided'}), 400
-    artist.musicbrainz_id = mbid
+    mbid = ((request.get_json(silent=True) or {}).get('mbid') or '').strip()
+    if len(mbid) != 36:
+        return jsonify({'error': "That isn't a MusicBrainz id"}), 400
+    try:
+        band_members.pick(artist, mbid)
+    except band_members.MusicBrainzUnavailable:
+        db.session.rollback()
+        return jsonify({'error': 'MusicBrainz is busy right now, try again in a minute'}), 503
+    return _members_state(artist)
+
+
+@admin_bp.route('/api/artists/<int:id>/members/<int:member_id>', methods=['PUT'])
+@login_required
+def set_member_setting(id, member_id):
+    """'auto', 'show' or 'hide' for one member of this band."""
+    artist = db.get_or_404(Artist, id)
+    db.get_or_404(Artist, member_id)
+    value = (request.get_json(silent=True) or {}).get('setting')
+    if value not in ('auto', 'show', 'hide'):
+        return jsonify({'error': 'setting must be auto, show or hide'}), 400
+    setting = db.session.get(MemberSetting, (id, member_id))
+    if value == 'auto':
+        if setting:
+            db.session.delete(setting)
+    else:
+        if setting is None:
+            setting = MemberSetting(group_id=id, artist_id=member_id, setting=value)
+            db.session.add(setting)
+        setting.setting = value
+        if not Membership.query.filter_by(group_id=id, artist_id=member_id).first():
+            db.session.add(Membership(group_id=id, artist_id=member_id))   # adding someone by hand
     db.session.commit()
-    return jsonify({'success': True, 'mbid': mbid})
+    return _members_state(artist)
+
+
+@admin_bp.route('/api/members/needs-pick')
+@login_required
+def members_needs_pick():
+    links = MusicBrainzLink.query.filter_by(status='needs_pick').all()
+    return jsonify([{'id': l.artist.id, 'name': l.artist.name} for l in links])
 
 
 # =====================

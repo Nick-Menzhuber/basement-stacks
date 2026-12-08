@@ -38,6 +38,43 @@ class Membership(db.Model):
     artist = db.relationship('Artist', foreign_keys=[artist_id], backref=db.backref('group_memberships', lazy=True))
     group = db.relationship('Artist', foreign_keys=[group_id], backref=db.backref('members', lazy=True))
 
+class MemberStint(db.Model):
+    """One stretch of a member's time in a band, from MusicBrainz (years only).
+    Someone who left and rejoined has several. No stints at all: dates unknown."""
+    __tablename__ = 'member_stints'
+
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey('artists.id'), nullable=False, index=True)
+    artist_id = db.Column(db.Integer, db.ForeignKey('artists.id'), nullable=False)
+    begin_year = db.Column(db.Integer, nullable=True)
+    end_year = db.Column(db.Integer, nullable=True)
+
+
+class MemberSetting(db.Model):
+    """Your call on a member of a band: 'show' always, or 'hide'. Kept apart from
+    the memberships so no refresh from MusicBrainz or Discogs ever undoes it."""
+    __tablename__ = 'member_settings'
+
+    group_id = db.Column(db.Integer, db.ForeignKey('artists.id'), primary_key=True)
+    artist_id = db.Column(db.Integer, db.ForeignKey('artists.id'), primary_key=True)
+    setting = db.Column(db.String(10), nullable=False)   # 'show' | 'hide'
+
+
+class MusicBrainzLink(db.Model):
+    """Where matching an artist to MusicBrainz got to, and when its members were refreshed.
+    status: 'matched', 'needs_pick' (several candidates: you choose), 'not_found'."""
+    __tablename__ = 'musicbrainz_links'
+
+    artist_id = db.Column(db.Integer, db.ForeignKey('artists.id'), primary_key=True)
+    status = db.Column(db.String(20), nullable=False)
+    candidates = db.Column(db.Text, nullable=True)        # JSON, for 'needs_pick'
+    members_source = db.Column(db.String(20), nullable=True)  # 'musicbrainz' | 'discogs'
+    checked_at = db.Column(db.DateTime, nullable=False)
+    photo_checked_at = db.Column(db.DateTime, nullable=True)
+
+    artist = db.relationship('Artist', backref=db.backref('mb_link', uselist=False, lazy=True))
+
+
 class Release(db.Model):
     __tablename__ = 'releases'
 

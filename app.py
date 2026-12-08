@@ -229,33 +229,9 @@ def artist_detail(id):
 
     appearances = ArtistAppearance.query.filter_by(artist_id=artist.id).all()
     
-    def member_has_collection_overlap(member_artist, group_id):
-        """Check if member was in the band during years we have releases for that band"""
-        membership = Membership.query.filter_by(artist_id=member_artist.id, group_id=group_id).first()
-        
-        if not membership:
-            return False
-        
-        # If no dates at all, include them (MB may just not have date data)
-        # Handle orphans manually via hidden=True
-        if not membership.begin_date and not membership.end_date:
-            return True
-        
-        # Get the band's releases in collection
-        band_releases = Release.query.filter_by(artist_id=group_id, hidden=False).all()
-        
-        for r in band_releases:
-            if not r.release_year:
-                continue
-            year = r.release_year
-            begin_year = membership.begin_date.year if membership.begin_date else None
-            end_year = membership.end_date.year if membership.end_date else None
-            
-            if begin_year and year >= begin_year and (not end_year or year <= end_year):
-                return True
-        
-        return False
+    from members import shown_in_band
 
+    # Bands this artist was in, when they were in them for a record you own
     member_groups = Artist.query.join(
         Membership, Membership.group_id == Artist.id
     ).join(
@@ -263,11 +239,7 @@ def artist_detail(id):
     ).filter(
         Membership.artist_id == artist.id
     ).distinct().all()
-    
-    # Filter to only groups where artist has collection overlap
-    member_groups = [g for g in member_groups if member_has_collection_overlap(artist, g.id)]
-
-    # ... rest continues as before
+    member_groups = [g for g in member_groups if shown_in_band(artist.id, g.id)]
 
     # Add collaboration releases as appearances
     collab_releases = Release.query.join(Artist).filter(
@@ -280,32 +252,40 @@ def artist_detail(id):
         key=lambda r: r.release_year or 0
     )
 
-    # Collaboration members and their releases
+    # Members, and what's in the stacks from them: their own records and the
+    # other bands they were in (the family tree)
     members = []
     member_releases = []
     if artist.members:
         group_id = artist.id
-        
+
         def member_sort_key(member_artist):
             has_releases = Release.query.filter_by(artist_id=member_artist.id, hidden=False).first() is not None
             membership = Membership.query.filter_by(artist_id=member_artist.id, group_id=group_id).first()
             begin = membership.begin_date if membership and membership.begin_date else date.max
             return (0 if has_releases else 1, begin)
-        
+
         members = sorted(
-            [m.artist for m in artist.members 
-             if member_has_collection_overlap(m.artist, artist.id) and not m.artist.hidden],
+            [m.artist for m in artist.members
+             if not m.artist.hidden and shown_in_band(m.artist_id, artist.id)],
             key=member_sort_key
         )
         import random
-        seen = set()
+        seen = {r.id for r in releases}
         for member in members:
-            for r in Release.query.filter_by(artist_id=member.id).filter(Release.hidden == False).order_by(Release.release_year).all():
+            own = Release.query.filter_by(artist_id=member.id).filter(Release.hidden == False).all()
+            other_bands = [m.group for m in Membership.query.filter(
+                Membership.artist_id == member.id, Membership.group_id != artist.id).all()
+                if not m.group.hidden and shown_in_band(member.id, m.group_id)]
+            band_records = Release.query.filter(
+                Release.artist_id.in_([g.id for g in other_bands]), Release.hidden == False
+            ).all() if other_bands else []
+            for r in own + band_records:
                 if r.id not in seen:
                     seen.add(r.id)
                     member_releases.append((member, r))
         random.shuffle(member_releases)
-    
+
     return render_template('artist.html', artist=artist, releases=releases,
                          own_artist_ids=artist_ids,
                          appearance_releases=appearance_releases, 

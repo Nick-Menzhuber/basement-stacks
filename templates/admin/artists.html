@@ -7,6 +7,8 @@
     <input type="text" id="search-input" placeholder="Search by name..." autofocus>
 </div>
 
+<div id="needs-pick" style="display:none; margin: 0 0 1rem; font-size: 0.85rem; color: #aaa;"></div>
+
 <ul class="result-list" id="results"></ul>
 
 <div id="editor" style="display:none; margin-top: 2rem; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem;">
@@ -62,7 +64,24 @@
         <button onclick="closeEditor()" style="padding: 0.6rem 1.2rem; background: #444; color: #eee; border: none; border-radius: 4px; cursor: pointer;">Cancel</button>
         <span id="save-status" style="line-height: 2.2; font-size: 0.85rem; color: #888;"></span>
         <button onclick="fetchDiscogs()" style="padding: 0.6rem 1.2rem; background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; cursor: pointer;">Fetch from Discogs</button>
-        <button onclick="fetchMusicBrainz()" style="padding: 0.6rem 1.2rem; background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; cursor: pointer;">Fetch from MusicBrainz</button>
+    </div>
+
+    <div id="members-panel">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;">
+            <h4 style="margin: 0;">Band members</h4>
+            <button onclick="fetchMusicBrainz()" class="mb-btn">Refresh from MusicBrainz</button>
+        </div>
+        <div id="mb-status" class="mb-status"></div>
+        <div id="mb-candidates"></div>
+        <table id="members-table"></table>
+        <div class="mb-hint">
+            <b>Auto</b> follows MusicBrainz: undated members always show; dated ones show if they were in the band
+            the year of a record you own. <b>Always</b> and <b>Hide</b> are yours and no refresh changes them.
+        </div>
+        <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem;">
+            <input type="number" id="add-member-id" placeholder="Add a member by artist ID" style="max-width: 16rem;">
+            <button onclick="addMember()" class="mb-btn">Add</button>
+        </div>
     </div>
 </div>
 
@@ -79,6 +98,18 @@
         font-family: sans-serif;
     }
     textarea { resize: vertical; }
+    #members-panel { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid #333; }
+    .mb-btn { padding: 0.45rem 0.9rem; background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+    .mb-status { font-size: 0.8rem; color: #888; margin: 0.4rem 0 0.75rem; }
+    .mb-hint { font-size: 0.75rem; color: #777; margin-top: 0.6rem; }
+    #members-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    #members-table td { padding: 0.35rem 0.4rem; border-top: 1px solid #262626; }
+    #members-table tr.hidden-member td.name { color: #666; text-decoration: line-through; }
+    #members-table .years { color: #888; font-size: 0.8rem; }
+    #members-table .seg { display: inline-flex; border: 1px solid #444; border-radius: 4px; overflow: hidden; }
+    #members-table .seg button { background: #222; color: #aaa; border: none; padding: 0.25rem 0.6rem; cursor: pointer; font-size: 0.78rem; }
+    #members-table .seg button.on { background: #4a7c59; color: #fff; }
+    .cand { display: block; color: #aaa; margin-top: 4px; font-size: 0.82rem; }
 </style>
 
 <script>
@@ -132,6 +163,9 @@
         document.getElementById('editor').style.display = 'block';
         document.getElementById('save-status').textContent = '';
         document.getElementById('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById('members-table').innerHTML = '';
+        document.getElementById('mb-candidates').innerHTML = '';
+        loadMembers();
     }
 
     function closeEditor() {
@@ -190,54 +224,125 @@
         }
     });
 }
+function escHtml(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function membersCall(method, url, body) {
+    return fetch(url, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined
+    }).then(r => r.json().then(data => {
+        if (!r.ok) throw new Error(data.error || 'Failed');
+        return data;
+    }));
+}
+
+const SETTING_LABELS = { auto: 'Auto', show: 'Always', hide: 'Hide' };
+
+function renderMembers(state) {
+    const status = document.getElementById('mb-status');
+    const labels = {
+        matched: 'Matched' + (state.musicbrainz_id ? ` (${state.musicbrainz_id})` : ''),
+        needs_pick: 'Several possible matches: pick one below',
+        not_found: 'Not in MusicBrainz' + (state.source === 'discogs' ? ', so members come from Discogs' : ''),
+    };
+    status.textContent = state.status
+        ? `MusicBrainz: ${labels[state.status] || state.status}` +
+          (state.source ? ` · members from ${state.source}` : '') +
+          (state.checked_at ? ` · checked ${state.checked_at}` : '')
+        : 'MusicBrainz: not checked yet (the nightly sync will get to it)';
+
+    const cands = document.getElementById('mb-candidates');
+    cands.innerHTML = (state.candidates || []).map(c =>
+        `<a href="#" class="cand" data-mbid="${escHtml(c.id)}">${escHtml(c.name)}` +
+        `${c.disambiguation ? ' (' + escHtml(c.disambiguation) + ')' : ''}` +
+        `${c.type ? ' · ' + escHtml(c.type) : ''}${c.country ? ' · ' + escHtml(c.country) : ''} · score ${c.score}</a>`
+    ).join('');
+
+    const table = document.getElementById('members-table');
+    if (!state.members.length) {
+        table.innerHTML = '<tr><td style="color:#666">No members</td></tr>';
+        return;
+    }
+    table.innerHTML = state.members.map(m => `
+        <tr class="${m.shown ? '' : 'hidden-member'}" data-id="${m.artist_id}">
+            <td class="name"><a href="/artist/${m.artist_id}" target="_blank" style="color:inherit">${escHtml(m.name)}</a>
+                ${m.has_records ? ' <span class="years">· in the stacks</span>' : ''}</td>
+            <td class="years">${escHtml(m.years || 'no dates')}</td>
+            <td class="years">${m.shown ? 'shown' : 'not shown'}</td>
+            <td style="text-align:right"><span class="seg">
+                ${['auto', 'show', 'hide'].map(v =>
+                    `<button data-setting="${v}" class="${m.setting === v ? 'on' : ''}">${SETTING_LABELS[v]}</button>`
+                ).join('')}
+            </span></td>
+        </tr>`).join('');
+}
+
+function loadMembers() {
+    if (!currentArtist) return;
+    membersCall('GET', `/admin/api/artists/${currentArtist.id}/members`).then(renderMembers)
+        .catch(e => document.getElementById('mb-status').textContent = e.message);
+}
+
 function fetchMusicBrainz() {
     if (!currentArtist) return;
-    document.getElementById('save-status').textContent = 'Fetching from MusicBrainz...';
-    
-    fetch(`/admin/api/artists/${currentArtist.id}/fetch-musicbrainz`, {
-        method: 'POST'
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            document.getElementById('save-status').textContent = 
-                `Fetched! MBID: ${data.mbid} · ${data.members_updated} membership(s) updated`;
-        } else if (data.needs_selection) {
-            showCandidates(data.candidates);
-        } else {
-            document.getElementById('save-status').textContent = data.error || 'Failed.';
-        }
-    });
+    document.getElementById('mb-status').textContent = 'Asking MusicBrainz…';
+    membersCall('POST', `/admin/api/artists/${currentArtist.id}/fetch-musicbrainz`).then(renderMembers)
+        .catch(e => document.getElementById('mb-status').textContent = e.message);
 }
 
-function showCandidates(candidates) {
-    const status = document.getElementById('save-status');
-    status.innerHTML = 'Multiple matches found — pick one:<br>' + 
-        candidates.map(c => 
-            `<a href="#" onclick="selectCandidate('${c.id}', '${c.name}'); return false;" 
-                style="display:block; color:#aaa; margin-top:4px; font-size:0.8rem;">
-                ${c.name}${c.disambiguation ? ' (' + c.disambiguation + ')' : ''} 
-                ${c.country ? '· ' + c.country : ''} · score: ${c.score}
-            </a>`
-        ).join('');
+function addMember() {
+    const input = document.getElementById('add-member-id');
+    const id = parseInt(input.value);
+    if (!id || !currentArtist) return;
+    membersCall('PUT', `/admin/api/artists/${currentArtist.id}/members/${id}`, { setting: 'show' })
+        .then(state => { input.value = ''; renderMembers(state); })
+        .catch(e => document.getElementById('mb-status').textContent = e.message);
 }
 
-function selectCandidate(mbid, name) {
-    document.getElementById('save-status').textContent = `Setting MBID for ${name}...`;
-    fetch(`/admin/api/artists/${currentArtist.id}/set-musicbrainz`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mbid })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            currentArtist.musicbrainz_id = mbid;
-            // Now fetch with the confirmed MBID
-            fetchMusicBrainz();
-        }
+document.getElementById('members-table').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-setting]');
+    if (!btn) return;
+    const id = btn.closest('tr').dataset.id;
+    membersCall('PUT', `/admin/api/artists/${currentArtist.id}/members/${id}`, { setting: btn.dataset.setting })
+        .then(renderMembers)
+        .catch(err => document.getElementById('mb-status').textContent = err.message);
+});
+
+document.getElementById('mb-candidates').addEventListener('click', e => {
+    const a = e.target.closest('a[data-mbid]');
+    if (!a) return;
+    e.preventDefault();
+    document.getElementById('mb-status').textContent = 'Fetching members…';
+    membersCall('POST', `/admin/api/artists/${currentArtist.id}/set-musicbrainz`, { mbid: a.dataset.mbid })
+        .then(state => { renderMembers(state); loadNeedsPick(); })
+        .catch(err => document.getElementById('mb-status').textContent = err.message);
+});
+
+// Artists waiting for you to pick their MusicBrainz match
+function loadNeedsPick() {
+    fetch('/admin/api/members/needs-pick').then(r => r.json()).then(list => {
+        const box = document.getElementById('needs-pick');
+        if (!list.length) { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        box.innerHTML = 'Pick a MusicBrainz match for: ' + list.map(a =>
+            `<a href="#" data-name="${escHtml(a.name)}" style="color:#c9bfa9">${escHtml(a.name)}</a>`).join(', ');
     });
 }
+document.getElementById('needs-pick').addEventListener('click', e => {
+    const a = e.target.closest('a[data-name]');
+    if (!a) return;
+    e.preventDefault();
+    const input = document.getElementById('search-input');
+    input.value = a.dataset.name;
+    fetch(`/admin/api/search/artists?q=${encodeURIComponent(a.dataset.name)}`).then(r => r.json()).then(data => {
+        const match = data.find(x => x.name === a.dataset.name) || data[0];
+        if (match) openEditor(match);
+    });
+});
+loadNeedsPick();
 
 </script>
 {% endblock %}
