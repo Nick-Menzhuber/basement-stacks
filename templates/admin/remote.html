@@ -197,6 +197,43 @@
         #ann-form { margin: 0.75rem 0 0; }
         #ann-form input { font-size: 1rem; }
 
+        /* ---- Screensaver photos ---- */
+        .photo-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 0.4rem;
+            margin-top: 0.75rem;
+        }
+        .photo-grid.off { opacity: 0.45; }
+        .photo-tile { position: relative; aspect-ratio: 1; cursor: pointer; }
+        .photo-tile img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; background: #222; }
+        .photo-tile.inactive img { opacity: 0.25; filter: grayscale(1); }
+        .photo-tile.inactive:after {
+            content: 'off';
+            position: absolute; top: 50%; left: 0; right: 0;
+            transform: translateY(-50%);
+            text-align: center; font-size: 0.75rem; color: #aaa; letter-spacing: 0.1em;
+        }
+        .photo-tile .photo-del {
+            position: absolute; top: 2px; right: 2px;
+            width: 26px; height: 26px; padding: 0;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.65);
+            color: #ddd; font-size: 1rem; font-weight: 400; line-height: 26px;
+        }
+        .photo-empty { grid-column: 1 / -1; color: #666; font-size: 0.9rem; padding: 0.4rem 0; }
+        .photo-add {
+            display: block;
+            margin-top: 0.75rem;
+            text-align: center;
+            padding: 0.75rem;
+            border: 1px dashed #444;
+            border-radius: 8px;
+            color: #c9bfa9;
+            cursor: pointer;
+        }
+        .photo-add input { display: none; }
+
         .footer-links { text-align: center; margin-top: 1.25rem; font-size: 0.85rem; }
         .footer-links a { color: #777; margin: 0 0.75rem; }
     </style>
@@ -241,6 +278,23 @@
                    placeholder="Add an announcement…">
             <button type="submit">Add</button>
         </form>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <div>
+                <div class="panel-title">Screensaver photos</div>
+                <div class="hint">Mixed in with the records and games. Tap a photo to skip it, × to delete.</div>
+            </div>
+            <label class="switch" aria-label="Show photos">
+                <input type="checkbox" id="photos-toggle"><span></span>
+            </label>
+        </div>
+        <div class="photo-grid" id="photo-grid"></div>
+        <label class="photo-add">
+            <input type="file" id="photo-input" accept="image/*" multiple>
+            <span>Add photos</span>
+        </label>
     </section>
 
     <div class="footer-links">
@@ -487,6 +541,97 @@
             }
         });
 
+        // ---- Screensaver photos ----
+        var photosToggle = document.getElementById('photos-toggle');
+        var photoGrid = document.getElementById('photo-grid');
+        var photoInput = document.getElementById('photo-input');
+
+        function renderPhotos(state) {
+            photosToggle.checked = state.enabled;
+            photoGrid.className = 'photo-grid' + (state.enabled ? '' : ' off');
+            if (!state.photos.length) {
+                photoGrid.innerHTML = '<div class="photo-empty">No photos yet</div>';
+                return;
+            }
+            photoGrid.innerHTML = state.photos.map(function (p) {
+                return '<div class="photo-tile' + (p.active ? '' : ' inactive') + '" data-id="' + p.id +
+                    '" data-active="' + (p.active ? '1' : '0') + '">' +
+                    '<img src="' + esc(p.thumb_url) + '" alt="" loading="lazy">' +
+                    '<button type="button" class="photo-del" aria-label="Delete photo">×</button></div>';
+            }).join('');
+        }
+
+        function photosCall(method, url, body, okMessage) {
+            return api(method, url, body).then(function (state) {
+                renderPhotos(state);
+                if (okMessage) setStatus(okMessage);
+            }).catch(function (e) {
+                if (e.message !== 'login') setStatus(e.message, true);
+                loadPhotos();
+            });
+        }
+
+        function loadPhotos() {
+            api('GET', '/admin/api/photos').then(renderPhotos).catch(function () {});
+        }
+
+        function uploadOne(file) {
+            var form = new FormData();
+            form.append('photo', file);
+            return fetch('/admin/api/photos', { method: 'POST', body: form }).then(function (r) {
+                if (r.redirected || (r.headers.get('content-type') || '').indexOf('json') === -1) {
+                    if (r.status === 413) throw new Error(file.name + ': too big to upload');
+                    location.href = '/admin/login?next=/admin/remote';
+                    throw new Error('login');
+                }
+                return r.json().then(function (data) {
+                    if (!r.ok) throw new Error(data.error || 'Upload failed');
+                    return data;
+                });
+            });
+        }
+
+        // One at a time, so a big batch from the camera roll doesn't time out
+        photoInput.addEventListener('change', function () {
+            var files = Array.prototype.slice.call(photoInput.files);
+            photoInput.value = '';
+            if (!files.length) return;
+            var failed = [];
+            var chain = Promise.resolve();
+            files.forEach(function (file, i) {
+                chain = chain.then(function () {
+                    setStatus('Uploading ' + (i + 1) + ' of ' + files.length + '…');
+                    return uploadOne(file).then(renderPhotos).catch(function (e) {
+                        if (e.message === 'login') throw e;
+                        failed.push(e.message);
+                    });
+                });
+            });
+            chain.then(function () {
+                var added = files.length - failed.length;
+                if (failed.length) setStatus('Added ' + added + '. ' + failed.join('; '), true);
+                else setStatus('Added ' + added + ' photo' + (added === 1 ? '' : 's'));
+            }).catch(function () {});
+        });
+
+        photosToggle.addEventListener('change', function () {
+            photosCall('PATCH', '/admin/api/photos', { enabled: photosToggle.checked },
+                       photosToggle.checked ? 'Photos on' : 'Photos off');
+        });
+
+        photoGrid.addEventListener('click', function (e) {
+            var tile = e.target.closest('.photo-tile');
+            if (!tile) return;
+            var url = '/admin/api/photos/' + tile.getAttribute('data-id');
+            if (e.target.classList.contains('photo-del')) {
+                if (!confirm('Delete this photo?')) return;
+                photosCall('DELETE', url, undefined, 'Deleted');
+            } else {
+                photosCall('PATCH', url, { active: tile.getAttribute('data-active') !== '1' });
+            }
+        });
+
+        loadPhotos();
         loadBanner();
         refreshNow();
         setInterval(refreshNow, 8000);

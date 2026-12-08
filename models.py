@@ -109,6 +109,20 @@ class ReleaseCredit(db.Model):
         'credits', lazy=True, order_by='ReleaseCredit.position', cascade='all, delete-orphan'))
 
 
+class ScreensaverPhoto(db.Model):
+    """A photo for the bar TV screensaver, stored resized in the database (not the
+    repo, which is public). The image columns are deferred so lists stay light."""
+    __tablename__ = 'screensaver_photos'
+
+    id = db.Column(db.Integer, primary_key=True)
+    image = db.deferred(db.Column(db.LargeBinary, nullable=False))   # JPEG, TV-sized
+    thumb = db.deferred(db.Column(db.LargeBinary, nullable=False))   # JPEG, for the remote
+    width = db.Column(db.Integer)
+    height = db.Column(db.Integer)
+    active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+    created_at = db.Column(db.DateTime, nullable=False)
+
+
 class DiscographyExclusion(db.Model):
     __tablename__ = 'discography_exclusions'
 

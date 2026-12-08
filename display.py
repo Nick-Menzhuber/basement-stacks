@@ -4,6 +4,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from credits import credit_text
+from photos import PHOTO_SHARE, random_photo, photo_payload
 from models import db, Release, Artist, Game, DisplayState, Announcement, DisplaySetting
 
 # A "now playing" record goes stale after this long without a change, and the
@@ -104,8 +105,13 @@ def random_game():
 
 
 def random_screensaver_item():
-    """Mostly records, with games mixed in at GAME_SHARE."""
-    if random.random() < GAME_SHARE:
+    """Mostly records, with photos mixed in at PHOTO_SHARE and games at GAME_SHARE."""
+    roll = random.random()
+    if roll < PHOTO_SHARE:
+        photo = random_photo()
+        if photo:
+            return photo_payload(photo)
+    elif roll < PHOTO_SHARE + GAME_SHARE:
         game = random_game()
         if game:
             return game_payload(game)

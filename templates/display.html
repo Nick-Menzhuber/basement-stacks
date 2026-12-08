@@ -277,6 +277,28 @@
             color: #e8e1d3;
         }
 
+        /* ---- Photos ---- */
+        .photo-frame {
+            position: absolute;
+            top: 5vh; right: 5vh; bottom: 12vh; left: 5vh;   /* bottom clears the banner */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .photo {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            border-radius: 0.6vh;
+            box-shadow: 0 3vh 8vh rgba(0, 0, 0, 0.6);
+            transform-origin: center;
+        }
+        .stage.active .photo { animation: drift 50s ease-out forwards; }
+        @keyframes drift {
+            from { transform: scale(1); }
+            to { transform: scale(1.04); }
+        }
+
         .empty {
             position: absolute;
             top: 0; right: 0; bottom: 0; left: 0;
@@ -396,7 +418,14 @@
                 '<div class="brand">THE BASEMENT STACKS<span class="rid">DATA POWERED BY BGG</span></div>';
         }
 
+        function photoHTML(photo) {
+            var src = esc(photo.cover_image_url);
+            return '<div class="backdrop" style="background-image:url(\'' + src + '\')"></div>' +
+                '<div class="photo-frame"><img class="photo" src="' + src + '" alt=""></div>';
+        }
+
         function stageHTML(release, mode) {
+            if (release.kind === 'photo') return photoHTML(release);
             if (release.kind === 'game') return gameHTML(release);
             var label = mode === 'idle' ? 'From the Stacks' : 'Now Playing';
             var meta = [];
@@ -454,12 +483,12 @@
             function swap() {
                 if (swapped) return;
                 swapped = true;
-                layoutText(stage);
+                if (release.kind !== 'photo') layoutText(stage);
                 stage.classList.add('active');
                 stages[activeStage].classList.remove('active');
                 activeStage = next;
             }
-            var img = stage.querySelector('.cover');
+            var img = stage.querySelector('.cover, .photo');
             if (img.complete) swap();
             else {
                 img.onload = swap;
@@ -568,7 +597,7 @@
             setInterval(poll, POLL_MS);
             setTimeout(function () { location.reload(); }, RELOAD_MS);
         } else if (PREVIEW) {
-            show(PREVIEW, PREVIEW.kind === 'game' ? 'idle' : 'now_playing');
+            show(PREVIEW, PREVIEW.kind === 'release' ? 'now_playing' : 'idle');
         }
     </script>
 </body>

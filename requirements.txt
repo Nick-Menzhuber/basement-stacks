@@ -17,3 +17,5 @@ Werkzeug==3.1.6
 psycopg2-binary==2.9.10
 Flask-Migrate==4.1.0
 gunicorn==23.0.0
+Pillow==13.0.0
+pillow-heif==1.9.0

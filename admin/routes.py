@@ -460,3 +460,61 @@ def delete_announcement(id):
     db.session.delete(a)
     db.session.commit()
     return _banner_state()
+
+
+# ---- Screensaver photos ----
+import photos as screensaver_photos
+from flask import Response
+from models import ScreensaverPhoto
+
+
+@admin_bp.route('/api/photos', methods=['GET'])
+@login_required
+def get_photos():
+    return jsonify(screensaver_photos.photos_state())
+
+@admin_bp.route('/api/photos', methods=['PATCH'])
+@login_required
+def toggle_photos():
+    data = request.get_json(silent=True) or {}
+    screensaver_photos.set_photos_enabled(bool(data.get('enabled')))
+    return jsonify(screensaver_photos.photos_state())
+
+@admin_bp.route('/api/photos', methods=['POST'])
+@login_required
+def upload_photo():
+    # One file per request: the remote sends a multi-select one at a time
+    upload = request.files.get('photo')
+    if upload is None or not upload.filename:
+        return jsonify({'error': 'No photo attached'}), 400
+    try:
+        screensaver_photos.add_photo(upload.stream)
+    except screensaver_photos.PhotoError as e:
+        return jsonify({'error': f'{upload.filename}: {e}'}), 400
+    return jsonify(screensaver_photos.photos_state())
+
+@admin_bp.route('/api/photos/<int:id>', methods=['PATCH'])
+@login_required
+def update_photo(id):
+    photo = db.get_or_404(ScreensaverPhoto, id)
+    data = request.get_json(silent=True) or {}
+    if 'active' in data:
+        photo.active = bool(data['active'])
+    db.session.commit()
+    return jsonify(screensaver_photos.photos_state())
+
+@admin_bp.route('/api/photos/<int:id>', methods=['DELETE'])
+@login_required
+def delete_photo(id):
+    photo = db.get_or_404(ScreensaverPhoto, id)
+    db.session.delete(photo)
+    db.session.commit()
+    return jsonify(screensaver_photos.photos_state())
+
+@admin_bp.route('/photos/<int:id>/thumb.jpg')
+@login_required
+def photo_thumb(id):
+    photo = db.get_or_404(ScreensaverPhoto, id)
+    response = Response(photo.thumb, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+    return response

@@ -1,6 +1,6 @@
-from flask import Flask, render_template, jsonify, request, json
+from flask import Flask, render_template, jsonify, request, json, Response
 from sqlalchemy import case
-from models import db, Release, Artist, Format, ArtistAppearance, Membership
+from models import db, Release, Artist, Format, ArtistAppearance, Membership, ScreensaverPhoto
 from credits import credit_parts, credit_html, credited_releases
 from dotenv import load_dotenv
 from datetime import date
@@ -12,6 +12,8 @@ import unicodedata
 import random
 
 app = Flask(__name__)
+# Phone photos can be big (HEIC/ProRAW); each upload is one photo
+app.config['MAX_CONTENT_LENGTH'] = 40 * 1024 * 1024
 app.secret_key = os.environ.get('SECRET_KEY', 'dev-secret-change-in-prod')
 db_url = os.environ.get('DATABASE_URL', 'postgresql://localhost/basement_stacks')
 db_url = re.sub(r'^postgres://', 'postgresql://', db_url)
@@ -479,10 +481,26 @@ def display_game_preview(id):
     return render_template('display.html', live=False,
                            preview=bar_display.game_payload(game))
 
+@app.route('/display/photo/<int:id>')
+def display_photo_preview(id):
+    """Static preview of a screensaver photo in the TV layout."""
+    photo = ScreensaverPhoto.query.filter_by(id=id, active=True).first_or_404()
+    return render_template('display.html', live=False,
+                           preview=bar_display.photo_payload(photo))
+
 @app.route('/api/display/current')
 def api_display_current():
     response = jsonify(bar_display.current_payload())
     response.headers['Cache-Control'] = 'no-store'
+    return response
+
+@app.route('/photos/<int:id>.jpg')
+def screensaver_photo(id):
+    # Only photos switched on are served: switching one off takes it off the web too
+    photo = ScreensaverPhoto.query.filter_by(id=id, active=True).first_or_404()
+    response = Response(photo.image, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'public, max-age=86400'
+    response.headers['X-Robots-Tag'] = 'noindex'
     return response
 
 @app.route('/api/display/random')
