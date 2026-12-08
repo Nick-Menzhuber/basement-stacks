@@ -330,6 +330,7 @@
     <script>
         var LIVE = {{ 'true' if live else 'false' }};
         var PREVIEW = {{ preview | tojson }};
+        var BUILD = {{ BUILD_ID | tojson }};
         var RECORD_ICON = "{{ url_for('static', filename='vinyl-record.svg') }}";
 
         var POLL_MS = 4000;              // how often to ask what's playing
@@ -587,6 +588,16 @@
 
         function poll() {
             getJSON('/api/display/current').then(function (state) {
+                // A new version of the site went out: pick it up
+                // (at most once a minute, in case old and new servers overlap mid-deploy)
+                if (state.build && state.build !== BUILD) {
+                    var last = Number(sessionStorage.getItem('buildReloadAt') || 0);
+                    if (Date.now() - last > 60000) {
+                        sessionStorage.setItem('buildReloadAt', String(Date.now()));
+                        location.reload();
+                        return;
+                    }
+                }
                 updateBanner(state.banner, state.mode);
                 if (state.version === currentVersion) return;
                 currentVersion = state.version;

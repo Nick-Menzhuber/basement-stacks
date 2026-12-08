@@ -488,9 +488,22 @@ def display_photo_preview(id):
     return render_template('display.html', live=False,
                            preview=bar_display.photo_payload(photo))
 
+# Which deploy this is. The TV reloads itself when it changes, so it never keeps
+# running old code. Railway names each deploy; locally, the page's own contents do.
+def _build_id():
+    for key in ('RAILWAY_DEPLOYMENT_ID', 'RAILWAY_GIT_COMMIT_SHA'):
+        if os.environ.get(key):
+            return os.environ[key]
+    import hashlib
+    with open(os.path.join(app.root_path, 'templates', 'display.html'), 'rb') as f:
+        return hashlib.sha1(f.read()).hexdigest()[:12]
+
+BUILD_ID = _build_id()
+app.jinja_env.globals['BUILD_ID'] = BUILD_ID
+
 @app.route('/api/display/current')
 def api_display_current():
-    response = jsonify(bar_display.current_payload())
+    response = jsonify(dict(bar_display.current_payload(), build=BUILD_ID))
     response.headers['Cache-Control'] = 'no-store'
     return response
 
