@@ -72,6 +72,7 @@ def parse_collection(root):
         fields = {
             'bgg_id': bgg_id,
             'name': (item.findtext('name') or '').strip(),
+            'publisher': None,   # filled from /thing; None clears a stale value
             'year_published': _int(item.findtext('yearpublished')),
             'image_url': (item.findtext('image') or '').strip() or None,
             'min_players': _int(stats.get('minplayers')),

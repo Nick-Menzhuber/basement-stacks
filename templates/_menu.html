@@ -1,0 +1,40 @@
+{# Site menu, shared by the collection pages. Add a page: one more entry in MENU_PAGES. #}
+{% set MENU_PAGES = [
+    ('/', 'The Stacks', 'Records, CDs and tapes'),
+    ('/games', 'The Game Shelf', 'Board and card games'),
+] %}
+<nav id="site-menu">
+    <button id="menu-button" aria-label="Menu" aria-expanded="false" aria-controls="menu-panel">
+        <span></span><span></span><span></span>
+    </button>
+    <div id="menu-panel" hidden>
+        {% for href, title, blurb in MENU_PAGES %}
+        <a href="{{ href }}" class="{{ 'current' if request.path == href else '' }}"
+           {% if request.path == href %}aria-current="page"{% endif %}>
+            <span class="menu-title">{{ title }}</span>
+            <span class="menu-blurb">{{ blurb }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</nav>
+<script>
+    (function () {
+        var button = document.getElementById('menu-button');
+        var panel = document.getElementById('menu-panel');
+        function setOpen(open) {
+            panel.hidden = !open;
+            button.setAttribute('aria-expanded', open ? 'true' : 'false');
+            button.classList.toggle('open', open);
+        }
+        button.addEventListener('click', function (e) {
+            e.stopPropagation();
+            setOpen(panel.hidden);
+        });
+        document.addEventListener('click', function (e) {
+            if (!panel.hidden && !panel.contains(e.target)) setOpen(false);
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') setOpen(false);
+        });
+    })();
+</script>

@@ -937,7 +937,6 @@ body {
 /* Boxes come in every shape: fit them in a square instead of cropping */
 .game-box {
     aspect-ratio: 1;
-    background: #222222;
     border-radius: 4px;
     display: flex;
     align-items: center;
@@ -1000,4 +999,74 @@ body {
     .filter-label { flex: 0 0 3.4rem; width: auto; }
     #pick-one { padding: 8px 14px; }
     .bgg-credit { margin: 36px 4px 10px; }
+}
+
+/* =====================
+   SITE MENU (hamburger, top right)
+   ===================== */
+
+body { position: relative; }
+
+#site-menu {
+    position: absolute;
+    top: 22px;
+    right: 24px;
+    z-index: 200;
+}
+
+#menu-button {
+    width: 40px;
+    height: 40px;
+    padding: 10px 9px;
+    background: transparent;
+    border: 1px solid #444444;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: border-color 0.2s ease;
+}
+#menu-button:hover, #menu-button.open { border-color: #f0f0f0; }
+#menu-button span {
+    display: block;
+    height: 1.5px;
+    background: #f0f0f0;
+    border-radius: 2px;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+#menu-button.open span:nth-child(1) { transform: translateY(8.25px) rotate(45deg); }
+#menu-button.open span:nth-child(2) { opacity: 0; }
+#menu-button.open span:nth-child(3) { transform: translateY(-8.25px) rotate(-45deg); }
+
+#menu-panel {
+    position: absolute;
+    top: 50px;
+    right: 0;
+    min-width: 230px;
+    background: #222222;
+    border: 1px solid #383838;
+    border-radius: 10px;
+    padding: 6px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+#menu-panel[hidden] { display: none; }
+#menu-panel a {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 6px;
+    color: #f0f0f0;
+    text-decoration: none;
+}
+#menu-panel a:hover { background: #2c2c2c; }
+#menu-panel a.current { background: #2c2c2c; }
+#menu-panel a.current .menu-title:after { content: ' ·'; color: #888888; }
+.menu-title { display: block; font-size: 0.95rem; }
+.menu-blurb { display: block; font-size: 0.75rem; color: #888888; margin-top: 2px; }
+
+/* Keep the page title clear of the button */
+#header h1 { padding-right: 56px; }
+
+@media (max-width: 640px) {
+    #site-menu { top: 14px; right: 12px; }
 }
