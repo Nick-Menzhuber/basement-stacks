@@ -48,7 +48,8 @@
             </div>
             <div class="filter-group" data-filter="sort">
                 <span class="filter-label">Sort</span>
-                <button class="scope-pill active" data-value="name">A–Z</button>
+                <button class="scope-pill active" data-value="shuffle">Shuffled</button>
+                <button class="scope-pill" data-value="name">A–Z</button>
                 <button class="scope-pill" data-value="newest">Newest</button>
                 <button class="scope-pill" data-value="quickest">Quickest</button>
                 <button class="scope-pill" data-value="added">Recently added</button>
@@ -66,7 +67,11 @@
 
     <script>
         var GAMES = {{ games | tojson }};
-        var state = { players: '', time: '', sort: 'name', q: '' };
+        var state = { players: '', time: '', sort: 'shuffle', q: '' };
+
+        // Like the shelf itself, no particular order. Shuffled once per visit, so
+        // filtering narrows the same heap instead of reshuffling it.
+        GAMES.forEach(function (g) { g.shuffle = Math.random(); });
 
         function esc(s) {
             return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -98,6 +103,7 @@
         }
 
         var SORTS = {
+            shuffle: function (a, b) { return a.shuffle - b.shuffle; },
             name: function (a, b) { return a.name.localeCompare(b.name); },
             newest: function (a, b) { return (b.year || 0) - (a.year || 0) || a.name.localeCompare(b.name); },
             quickest: function (a, b) { return (length(a) || 9999) - (length(b) || 9999) || a.name.localeCompare(b.name); },

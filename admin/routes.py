@@ -457,3 +457,24 @@ def photo_thumb(id):
     response = Response(photo.thumb, mimetype='image/jpeg')
     response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
     return response
+
+# ---- Game shelf ----
+from models import Game
+
+
+@admin_bp.route('/games')
+@login_required
+def games_admin():
+    games = Game.query.order_by(Game.name).all()
+    return render_template('admin/games.html', games=games)
+
+@admin_bp.route('/api/games/<int:id>', methods=['PATCH'])
+@login_required
+def update_game(id):
+    """Hide or show a game: off the shelf page and the TV. The BGG sync never changes this."""
+    game = db.get_or_404(Game, id)
+    data = request.get_json(silent=True) or {}
+    if 'hidden' in data:
+        game.hidden = bool(data['hidden'])
+    db.session.commit()
+    return jsonify({'id': game.id, 'hidden': game.hidden})

@@ -2,22 +2,26 @@
 
 {% block content %}
 <h2 style="margin-top: 0;">What are we editing?</h2>
-<div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
-    <a href="/admin/releases" style="flex: 1; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
+<div style="display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.5rem;">
+    <a href="/admin/releases" style="flex: 1 1 180px; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
         <div style="font-size: 1.1rem; margin-bottom: 0.4rem;">Releases</div>
         <div style="font-size: 0.85rem; color: #888;">Edit metadata, format overrides, mood, notes</div>
     </a>
-    <a href="/admin/artists" style="flex: 1; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
+    <a href="/admin/artists" style="flex: 1 1 180px; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
         <div style="font-size: 1.1rem; margin-bottom: 0.4rem;">Artists</div>
         <div style="font-size: 0.85rem; color: #888;">Edit sort name, display name, profile, aliases</div>
     </a>
-    <a href="/admin/queue" style="flex: 1; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
+    <a href="/admin/queue" style="flex: 1 1 180px; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
         <div style="font-size: 1.1rem; margin-bottom: 0.4rem;">Review Queue</div>
         <div style="font-size: 0.85rem; color: #888;">New additions that need attention</div>
     </a>
-    <a href="/admin/remote" style="flex: 1; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
+    <a href="/admin/remote" style="flex: 1 1 180px; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
         <div style="font-size: 1.1rem; margin-bottom: 0.4rem;">Bar TV Remote</div>
         <div style="font-size: 0.85rem; color: #888;">Put a record up on the basement display</div>
+    </a>
+    <a href="/admin/games" style="flex: 1 1 180px; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.5rem; text-decoration: none; color: #eee;">
+        <div style="font-size: 1.1rem; margin-bottom: 0.4rem;">Games</div>
+        <div style="font-size: 0.85rem; color: #888;">Choose which games show on the shelf and the TV</div>
     </a>
 </div>
 {% endblock %}

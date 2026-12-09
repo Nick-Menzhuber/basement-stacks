@@ -1,0 +1,90 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Games</h2>
+<p style="color: #888; font-size: 0.9rem; margin-top: -0.5rem;">
+    Untick a game to hide it from the game shelf and the TV. The nightly BGG sync never un-hides anything.
+    <span id="hidden-count"></span>
+</p>
+
+<div class="search-bar">
+    <input type="text" id="game-filter" placeholder="Filter by name..." autocomplete="off">
+</div>
+
+<ul id="game-list">
+    {% for g in games %}
+    <li class="{{ 'hidden-game' if g.hidden else '' }}" data-name="{{ g.name|lower }}">
+        <label>
+            <input type="checkbox" data-id="{{ g.id }}" {{ '' if g.hidden else 'checked' }}>
+            <span class="thumb">{% if g.custom_image_url or g.image_url %}<img src="{{ g.custom_image_url or g.image_url }}" alt="" loading="lazy">{% endif %}</span>
+            <span class="info">
+                <span class="name">{{ g.name }}</span>
+                <span class="meta">{{ [g.publisher, g.year_published]|select|join(' · ') }}</span>
+            </span>
+        </label>
+    </li>
+    {% endfor %}
+</ul>
+
+<style>
+    #game-filter {
+        width: 100%; max-width: 420px; padding: 0.5rem; background: #222;
+        border: 1px solid #444; color: #eee; border-radius: 4px; font-size: 0.95rem;
+    }
+    #game-list { list-style: none; padding: 0; margin: 1rem 0 0; }
+    #game-list li { border-top: 1px solid #262626; }
+    #game-list label { display: flex; align-items: center; gap: 0.9rem; padding: 0.5rem 0.25rem; cursor: pointer; }
+    #game-list input[type=checkbox] { width: 20px; height: 20px; accent-color: #4a7c59; flex: 0 0 auto; margin: 0; }
+    #game-list .thumb {
+        width: 44px; height: 44px; flex: 0 0 auto; background: #222; border-radius: 3px;
+        display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    #game-list .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    #game-list .info { display: flex; flex-direction: column; min-width: 0; }
+    #game-list .name { font-size: 0.95rem; }
+    #game-list .meta { font-size: 0.78rem; color: #777; }
+    #game-list li.hidden-game .name { color: #666; text-decoration: line-through; }
+    #game-list li.hidden-game .thumb { opacity: 0.35; filter: grayscale(1); }
+</style>
+
+<script>
+    var list = document.getElementById('game-list');
+
+    function updateCount() {
+        var n = list.querySelectorAll('li.hidden-game').length;
+        document.getElementById('hidden-count').textContent = n ? n + ' hidden.' : '';
+    }
+
+    list.addEventListener('change', function (e) {
+        var box = e.target;
+        if (!box.matches('input[type=checkbox]')) return;
+        var li = box.closest('li');
+        var hidden = !box.checked;
+        li.classList.toggle('hidden-game', hidden);
+        updateCount();
+        fetch('/admin/api/games/' + box.dataset.id, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hidden: hidden })
+        }).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/games'; return; }
+            if (!r.ok) throw new Error();
+        }).catch(function () {
+            // Didn't save: put the box back so it shows what the server has
+            box.checked = !box.checked;
+            li.classList.toggle('hidden-game', !box.checked);
+            updateCount();
+            alert("Couldn't save that change. Try again?");
+        });
+    });
+
+    document.getElementById('game-filter').addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        list.querySelectorAll('li').forEach(function (li) {
+            li.style.display = !q || li.dataset.name.indexOf(q) !== -1 ? '' : 'none';
+        });
+    });
+
+    updateCount();
+</script>
+{% endblock %}
