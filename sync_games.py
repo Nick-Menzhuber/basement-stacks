@@ -88,13 +88,24 @@ def parse_collection(root):
     return games
 
 
+# BGG's placeholder publishers, as they should read on the TV (None: leave it off)
+PUBLISHER_NAMES = {
+    '(Public Domain)': 'Public domain',
+    '(Self-Published)': 'Self-published',
+    '(Web published)': 'Web published',
+    '(Unknown)': None,
+}
+
+
 def parse_publishers(root):
     """Thing XML -> {bgg_id: first listed publisher}."""
     publishers = {}
     for item in root.findall('item'):
         link = item.find("link[@type='boardgamepublisher']")
         if link is not None:
-            publishers[item.get('id')] = link.get('value')
+            name = PUBLISHER_NAMES.get(link.get('value'), link.get('value'))
+            if name:
+                publishers[item.get('id')] = name
     return publishers
 
 

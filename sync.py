@@ -316,6 +316,14 @@ def sync_collection(assume_yes=False):
     import members
     members.run()
 
+    # The game shelf, once BGG_USERNAME and BGG_TOKEN are set
+    if os.getenv('BGG_USERNAME') and os.getenv('BGG_TOKEN'):
+        import sync_games
+        try:
+            sync_games.upsert(sync_games.fetch_collection())
+        except (SystemExit, Exception) as e:   # BGG down or token refused: records are done anyway
+            print(f'Game sync skipped: {e}')
+
     print("Sync complete!")
 
 if __name__ == '__main__':
