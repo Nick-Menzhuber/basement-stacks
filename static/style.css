@@ -872,3 +872,132 @@ body {
         border-radius: 22px;
     }
 }
+
+/* =====================
+   GAME SHELF (/games)
+   ===================== */
+
+#games-link {
+    color: #888888;
+    text-decoration: none;
+    white-space: nowrap;
+}
+#games-link:hover { color: #f0f0f0; }
+
+.games-page #controls { padding: 0 20px; }
+
+#pick-one {
+    background: transparent;
+    border: 1px solid #f0f0f0;
+    color: #f0f0f0;
+    font-family: 'Fraunces', serif;
+    font-size: 0.85rem;
+    padding: 8px 20px;
+    border-radius: 20px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+}
+#pick-one:hover { background: #f0f0f0; color: #1a1a1a; }
+
+.game-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 14px 0 24px;
+}
+.filter-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.filter-label {
+    width: 4.2rem;
+    font-size: 0.75rem;
+    color: #777777;
+    letter-spacing: 0.04em;
+}
+
+.game-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 26px 20px;
+    padding: 0 20px;
+}
+
+.game-card {
+    color: inherit;
+    text-decoration: none;
+    display: block;
+    border-radius: 6px;
+    transition: transform 0.2s ease;
+}
+.game-card:hover { transform: translateY(-2px); }
+
+/* Boxes come in every shape: fit them in a square instead of cropping */
+.game-box {
+    aspect-ratio: 1;
+    background: #222222;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+    box-sizing: border-box;
+}
+.game-box img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.game-card h2 { font-size: 0.85rem; margin: 8px 0 3px; }
+.game-card p { font-size: 0.75rem; color: #aaaaaa; margin: 0; }
+
+.game-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.game-chip {
+    font-size: 0.68rem;
+    color: #cccccc;
+    border: 1px solid #444444;
+    border-radius: 20px;
+    padding: 1px 8px;
+}
+
+.game-card.picked .game-box {
+    outline: 2px solid #e8e1d3;
+    outline-offset: 4px;
+    animation: picked-pulse 1.2s ease 2;
+}
+@keyframes picked-pulse {
+    50% { outline-color: transparent; }
+}
+
+#no-games { color: #777777; padding: 0 20px; }
+
+.bgg-credit {
+    margin: 48px 20px 10px;
+    font-size: 0.75rem;
+    color: #666666;
+}
+.bgg-credit a { color: #888888; }
+
+@media (max-width: 640px) {
+    .games-page #controls { padding: 0 4px; }
+    .game-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 20px 14px;
+        padding: 0 4px;
+    }
+    /* Filter pills scroll sideways rather than wrapping into a wall */
+    .filter-group {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    .filter-group::-webkit-scrollbar { display: none; }
+    .filter-group .scope-pill { flex: 0 0 auto; }
+    .filter-label { flex: 0 0 3.4rem; width: auto; }
+    #pick-one { padding: 8px 14px; }
+    .bgg-credit { margin: 36px 4px 10px; }
+}

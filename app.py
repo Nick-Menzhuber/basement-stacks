@@ -54,7 +54,10 @@ def clean_discogs_markup(text):
 @app.route('/')
 def welcome():
     releases = Release.query.join(Artist).order_by(Artist.sort_name, Release.release_year).limit(10).all()
-    return render_template('index.html', releases=releases, format_counts=format_counts())
+    from models import Game
+    game_count = Game.query.filter(Game.hidden == False).count()
+    return render_template('index.html', releases=releases, format_counts=format_counts(),
+                           game_count=game_count)
 
 # How the header names each format, in the order it lists them
 FORMAT_COUNT_LABELS = [('Vinyl', 'LPs'), ('CD', 'CDs'), ('Cassette', 'tapes'), ('7"', '45s')]
@@ -71,6 +74,30 @@ def format_counts():
         .group_by(Format.format_name).all()
     counts = dict(rows)
     return [(f'{counts[name]:,}', label) for name, label in FORMAT_COUNT_LABELS if counts.get(name)]
+
+@app.route('/games')
+def game_shelf():
+    """The game shelf: every game, filtered and sorted in the browser."""
+    from models import Game
+    games = Game.query.filter(Game.hidden == False).order_by(Game.name).all()
+    def card(g):
+        shown = bar_display.game_payload(g)
+        return {
+        'id': g.id,
+        'bgg_id': g.bgg_id,
+        'name': g.name,
+        'year': g.year_published,
+        'publisher': g.publisher,
+        'image': g.custom_image_url or g.image_url,
+        'min_players': g.min_players,
+        'max_players': g.max_players,
+        'min_time': g.min_playtime,
+        'max_time': g.max_playtime,
+        'added': g.date_added.isoformat() if g.date_added else None,
+        'players': shown['players'],
+        'playtime': shown['playtime'],
+        }
+    return render_template('games.html', games=[card(g) for g in games])
 
 @app.route('/api/releases')
 def api_releases():

@@ -13,9 +13,10 @@
     <div id="header">
         <h1>Welcome to the Basement Stacks</h1>
         <p>What should we play?</p>
-        {% if format_counts %}
+        {% if format_counts or game_count %}
         <p id="collection-count">
             {%- for count, label in format_counts %}<span>{{ count }} {{ label }}</span>{% if not loop.last %} · {% endif %}{% endfor -%}
+            {%- if game_count %}{% if format_counts %} · {% endif %}<a href="/games" id="games-link">{{ game_count }} games →</a>{% endif -%}
         </p>
         {% endif %}
     </div>
