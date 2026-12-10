@@ -12,7 +12,7 @@ Discogs master ID apart from its release ID.
 import io
 import os
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 
 import requests
@@ -24,7 +24,9 @@ try:  # phone photos of covers arrive as HEIC
 except ImportError:
     pass
 
-from models import db, Book
+import sqlalchemy as sa
+
+from models import db, Book, Reading
 
 OL = 'https://openlibrary.org'
 COVERS = 'https://covers.openlibrary.org'
@@ -425,6 +427,88 @@ def _clean(data):
     return out
 
 
+# ---- Schema ----
+
+NEW_BOOK_COLUMNS = {   # added after the books table went live
+    'owned': 'BOOLEAN NOT NULL DEFAULT TRUE',
+    'want_to_read': 'BOOLEAN NOT NULL DEFAULT FALSE',
+}
+
+
+def ensure_columns():
+    """create_all makes new tables but never adds columns to one that exists.
+    Add the reading-log columns to books if they're missing. Each is nullable-safe
+    with a default, so this is quick, and harmless if two workers race to it."""
+    inspector = sa.inspect(db.engine)
+    if not inspector.has_table('books'):
+        return
+    have = {c['name'] for c in inspector.get_columns('books')}
+    for name, ddl in NEW_BOOK_COLUMNS.items():
+        if name in have:
+            continue
+        try:
+            with db.engine.begin() as conn:
+                conn.execute(sa.text(f'ALTER TABLE books ADD COLUMN {name} {ddl}'))
+        except Exception:
+            # Another worker got there first: fine if the column now exists
+            if name not in {c['name'] for c in sa.inspect(db.engine).get_columns('books')}:
+                raise
+
+
+# ---- Reading log ----
+
+def _date(value, label):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        raise BookError(f'{label} should be a date')
+
+
+def _readings(rows):
+    """The form's reading rows -> Reading objects (unsaved), checked."""
+    out = []
+    for row in rows or []:
+        started = _date(row.get('started'), 'Started')
+        finished = _date(row.get('finished'), 'Finished')
+        abandoned = bool(row.get('abandoned'))
+        notes = (str(row.get('notes') or '').strip() or None)
+        rating = row.get('rating')
+        try:
+            rating = int(rating) if str(rating or '').strip() else None
+        except (TypeError, ValueError):
+            rating = None
+        if rating is not None and not 1 <= rating <= 5:
+            rating = None
+        if not (started or finished or abandoned or rating or notes):
+            continue        # an empty row the form left behind
+        if started and finished and finished < started:
+            raise BookError('A reading finishes before it starts')
+        out.append(Reading(started=started, finished=finished, abandoned=abandoned,
+                           rating=rating, notes=notes))
+    return out
+
+
+def reading_status(book):
+    """'reading', 'read', 'dnf', 'want' or None, from the latest reading."""
+    readings = book.readings
+    if readings:
+        latest = readings[-1]
+        if latest.abandoned:
+            return 'dnf' if not any(r.finished and not r.abandoned for r in readings) else 'read'
+        if latest.finished:
+            return 'read'
+        return 'reading'
+    return 'want' if book.want_to_read else None
+
+
+def reading_dict(r):
+    return {'id': r.id, 'started': r.started.isoformat() if r.started else None,
+            'finished': r.finished.isoformat() if r.finished else None,
+            'abandoned': r.abandoned, 'rating': r.rating, 'notes': r.notes}
+
+
 def save_book(data, book=None, cover_upload=None):
     """Create or update a Book from the admin form. data is the form's JSON;
     cover_upload is an uploaded file stream, which wins over data['cover_url']."""
@@ -439,6 +523,16 @@ def save_book(data, book=None, cover_upload=None):
     for field, value in fields.items():
         setattr(book, field, value)
     book.author_sort = author_sort(book.authors)
+    if 'owned' in data:
+        book.owned = bool(data['owned'])
+    if 'want_to_read' in data:
+        book.want_to_read = bool(data['want_to_read'])
+    if 'readings' in data:
+        book.readings = _readings(data['readings'])   # the form sends them all
+    if book.owned is None:
+        book.owned = True
+    if book.want_to_read is None:
+        book.want_to_read = False
 
     cover_failed = False
     if cover_upload is not None:
@@ -473,7 +567,12 @@ def book_dict(book):
         'description': book.description, 'subjects': book.subjects,
         'condition': book.condition, 'location': book.location,
         'acquired': book.acquired, 'notes': book.notes,
-        'hidden': book.hidden,
+        'hidden': book.hidden, 'owned': book.owned, 'want_to_read': book.want_to_read,
+        'readings': [reading_dict(r) for r in book.readings],
+        'status': reading_status(book),
+        'times_read': sum(1 for r in book.readings if r.finished and not r.abandoned),
+        'last_finished': max((r.finished.isoformat() for r in book.readings if r.finished and not r.abandoned), default=None),
+        'rating': next((r.rating for r in reversed(book.readings) if r.rating), None),
         'thumb_url': f'/admin/books/{book.id}/thumb.jpg?v={book.cover_version or 0}' if book.has_cover else None,
     }
 

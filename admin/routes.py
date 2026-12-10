@@ -495,14 +495,15 @@ def books_admin():
 @admin_bp.route('/api/books', methods=['GET'])
 @login_required
 def list_books():
-    rows = Book.query.order_by(Book.author_sort.is_(None), Book.author_sort, Book.title).all()
+    rows = (Book.query.options(db.selectinload(Book.readings))
+            .order_by(Book.author_sort.is_(None), Book.author_sort, Book.title).all())
     locations = sorted({b.location for b in rows if b.location}, key=str.lower)
     return jsonify({'books': [book_lookup.book_dict(b) for b in rows], 'locations': locations})
 
 def _with_copies(found):
     """Mark a lookup result with the copies we already have of it."""
     copies = book_lookup.copies_of(found.get('isbn13'), found.get('ol_work_id'))
-    found['copies'] = [{'id': b.id, 'title': b.title, 'isbn13': b.isbn13,
+    found['copies'] = [{'id': b.id, 'title': b.title, 'isbn13': b.isbn13, 'owned': b.owned,
                         'same_edition': bool(found.get('isbn13')) and b.isbn13 == found['isbn13']}
                        for b in copies]
     return found

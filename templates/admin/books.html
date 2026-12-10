@@ -59,7 +59,11 @@
                 </label>
                 <label>ISBN <input name="isbn13" inputmode="numeric"></label>
 
-                <h3 class="wide">Our copy</h3>
+                <h3 class="wide">Copy</h3>
+                <div class="wide seg" role="radiogroup" aria-label="Whose copy">
+                    <label><input type="radio" name="owned-choice" id="owned-yes" checked> Ours</label>
+                    <label><input type="radio" name="owned-choice" id="owned-no"> Borrowed</label>
+                </div>
                 <label id="condition-field">Condition
                     <select name="condition">
                         <option value=""></option>
@@ -67,8 +71,17 @@
                     </select>
                 </label>
                 <label><span id="location-label">Where it lives</span> <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
-                <label class="wide">Acquired <input name="acquired" placeholder="When and where, e.g. 2019, Powell's"></label>
+                <label class="wide" id="acquired-field">Acquired <input name="acquired" placeholder="When and where, e.g. 2019, Powell's"></label>
                 <label class="wide">Notes <textarea name="notes" rows="2"></textarea></label>
+
+                <h3 class="wide">Reading</h3>
+                <label class="wide check"><input type="checkbox" id="want-to-read"> Want to read</label>
+                <div class="wide" id="readings"></div>
+                <div class="wide reading-buttons">
+                    <button type="button" class="secondary small" id="start-today">Started today</button>
+                    <button type="button" class="secondary small" id="finish-today">Finished today</button>
+                    <button type="button" class="link" id="add-reading">Add a reading</button>
+                </div>
                 <details class="wide">
                     <summary>Description and subjects</summary>
                     <label>Description <textarea name="description" rows="5"></textarea></label>
@@ -87,7 +100,14 @@
 
 <section id="shelf">
     <div class="search-bar">
-        <input type="text" id="shelf-filter" placeholder="Filter the shelf by title or author..." autocomplete="off">
+        <input type="text" id="shelf-filter" placeholder="Filter by title or author..." autocomplete="off">
+    </div>
+    <div id="chips" role="tablist">
+        <button type="button" class="chip on" data-f="all">All</button>
+        <button type="button" class="chip" data-f="reading">Reading</button>
+        <button type="button" class="chip" data-f="want">Want to read</button>
+        <button type="button" class="chip" data-f="read">Read</button>
+        <button type="button" class="chip" data-f="borrowed">Borrowed</button>
     </div>
     <ul id="book-list"></ul>
     <p id="empty" class="hint" hidden>No books yet. Look one up above.</p>
@@ -162,6 +182,33 @@
     .fields details summary { margin-top: 0; }
     .fields details label { margin-top: 0.5rem; }
     .actions { display: flex; gap: 0.5rem; margin-top: 1.1rem; }
+    .seg { display: inline-flex; border: 1px solid #444; border-radius: 6px; overflow: hidden; width: max-content; }
+    .seg label { flex-direction: row; align-items: center; gap: 0; padding: 0.45rem 0.9rem; color: #bbb; font-size: 0.9rem; cursor: pointer; }
+    .seg label + label { border-left: 1px solid #444; }
+    .seg input { display: none; }
+    .seg label:has(input:checked) { background: #4a7c59; color: #fff; }
+    .fields label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: #ccc; cursor: pointer; }
+    .check input { width: 18px; height: 18px; accent-color: #4a7c59; margin: 0; }
+    button.small { padding: 0.4rem 0.75rem; font-size: 0.85rem; }
+    .reading-buttons { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .reading {
+        display: grid; grid-template-columns: 1fr 1fr 7.5rem auto auto; gap: 0.5rem; align-items: end;
+        padding: 0.6rem 0; border-top: 1px solid #2a2a2a;
+    }
+    .reading:first-child { border-top: none; padding-top: 0; }
+    .reading label { font-size: 0.75rem; }
+    .reading .dnf { flex-direction: row; align-items: center; gap: 0.35rem; padding-bottom: 0.6rem; white-space: nowrap; color: #aaa; cursor: pointer; }
+    .reading .dnf input { width: 16px; height: 16px; margin: 0; accent-color: #b5651d; }
+    .reading .remove { background: none; color: #777; font-size: 1.2rem; padding: 0.3rem 0.4rem; margin-bottom: 0.25rem; }
+    .reading .remove:hover { color: #e08a7a; }
+    .reading .rnotes { grid-column: 1 / -1; }
+    .notice button.link { color: #e8d49a; font-size: 0.9rem; padding: 0; }
+    #chips { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: -0.6rem 0 0.9rem; }
+    .chip { background: none; border: 1px solid #444; color: #aaa; border-radius: 999px; padding: 0.3rem 0.8rem; font-size: 0.85rem; }
+    .chip.on { background: #eee; color: #111; border-color: #eee; }
+    .status { font-size: 0.75rem; color: #9fc6a8; }
+    .status.now { color: #e8c75a; }
+    .status.dnf, .status.borrowed { color: #999; }
 
     #shelf-filter { width: 100%; }
     #book-list { list-style: none; padding: 0; margin: 0; }
@@ -177,6 +224,10 @@
         .cover-col { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
         .cover { width: 110px; height: 165px; }
         .fields { grid-template-columns: 1fr; width: 100%; }
+        .reading { grid-template-columns: 1fr 1fr; position: relative; padding-top: 1rem; }
+        .reading:first-child { padding-top: 0.4rem; }
+        .reading .remove { position: absolute; top: -0.2rem; right: 0; margin: 0; }
+        .reading .dnf { padding-bottom: 0; }
     }
 </style>
 
@@ -229,28 +280,65 @@
         });
     }
 
+    var filter = 'all';
+    var STARS = ['', '★', '★★', '★★★', '★★★★', '★★★★★'];
+
+    function statusHTML(b) {
+        var parts = [];
+        if (b.status === 'reading') parts.push('<span class="status now">Reading</span>');
+        else if (b.status === 'read') parts.push('<span class="status">Read' + (b.times_read > 1 ? ' ' + b.times_read + '×' : '') +
+            (b.last_finished ? ' · ' + b.last_finished.slice(0, 4) : '') + (b.rating ? ' · ' + STARS[b.rating] : '') + '</span>');
+        else if (b.status === 'dnf') parts.push('<span class="status dnf">Didn’t finish</span>');
+        else if (b.status === 'want') parts.push('<span class="status">Want to read</span>');
+        if (!b.owned) parts.push('<span class="status borrowed">Borrowed</span>');
+        return parts.length ? '<span class="statusline">' + parts.join(' <span class="status dnf">·</span> ') + '</span>' : '';
+    }
+
     function renderShelf() {
         var q = $('shelf-filter').value.trim().toLowerCase();
         var rows = shelf.filter(function (b) {
-            return !q || (b.title + ' ' + (b.authors || '')).toLowerCase().indexOf(q) !== -1;
+            if (q && (b.title + ' ' + (b.authors || '')).toLowerCase().indexOf(q) === -1) return false;
+            if (filter === 'borrowed') return !b.owned;
+            return filter === 'all' || b.status === filter;
         });
-        $('book-count').textContent = shelf.length ? shelf.length + (shelf.length === 1 ? ' book' : ' books') : '';
+        if (filter === 'read') {   // most recently finished first
+            rows.sort(function (a, b) { return (b.last_finished || '').localeCompare(a.last_finished || ''); });
+        }
+        var year = String(new Date().getFullYear());
+        var readThisYear = shelf.filter(function (b) {
+            return b.readings.some(function (r) { return r.finished && !r.abandoned && r.finished.slice(0, 4) === year; });
+        }).length;
+        var owned = shelf.filter(function (b) { return b.owned; }).length;
+        $('book-count').textContent = [owned ? owned + (owned === 1 ? ' book' : ' books') : '',
+            readThisYear ? readThisYear + ' read in ' + year : ''].filter(Boolean).join(' · ');
         $('empty').hidden = shelf.length > 0;
         $('book-list').innerHTML = rows.map(function (b) {
             var digital = DIGITAL.indexOf(b.format) !== -1 ? b.format : null;
             var meta = [b.authors, b.publish_year || b.first_published, digital, b.location].filter(Boolean).join(' · ');
             return '<li data-id="' + b.id + '">' + thumbHTML(b.thumb_url) +
                 '<span class="info"><span class="name">' + esc(b.title) + '</span>' +
-                '<span class="meta">' + esc(meta) + '</span></span></li>';
-        }).join('');
+                '<span class="meta">' + esc(meta) + '</span>' + statusHTML(b) + '</span></li>';
+        }).join('') || (shelf.length ? '<li class="hint" style="cursor:default">Nothing here yet.</li>' : '');
     }
 
+    $('chips').addEventListener('click', function (e) {
+        var chip = e.target.closest('.chip');
+        if (!chip) return;
+        filter = chip.dataset.f;
+        Array.prototype.forEach.call(this.children, function (c) { c.classList.toggle('on', c === chip); });
+        renderShelf();
+    });
+
     $('shelf-filter').addEventListener('input', renderShelf);
+
+    function openShelfBook(id) {
+        var book = shelf.filter(function (b) { return b.id === id; })[0];
+        if (book) openEditor(book, book.id);
+    }
     $('book-list').addEventListener('click', function (e) {
         var li = e.target.closest('li');
         if (!li) return;
-        var book = shelf.filter(function (b) { return b.id === +li.dataset.id; })[0];
-        if (book) openEditor(book, book.id);
+        if (li.dataset.id) openShelfBook(+li.dataset.id);
     });
 
     // ---- Editor ----
@@ -261,14 +349,89 @@
 
     // E-books and audiobooks have no condition, and live in an app, not on a shelf
     var DIGITAL = {{ digital_formats|tojson }};
+    // Borrowed books have no condition or acquired date, and come from somewhere
     function updateFormatFields() {
         var digital = DIGITAL.indexOf(form.elements.format.value) !== -1;
-        $('condition-field').hidden = digital;
-        if (digital) form.elements.condition.value = '';
-        $('location-label').textContent = digital ? 'Where it lives (app or store)' : 'Where it lives';
-        form.elements.location.placeholder = digital ? 'e.g. Kindle, Libby, Libro.fm' : 'e.g. Living room, top shelf';
+        var borrowed = $('owned-no').checked;
+        $('condition-field').hidden = digital || borrowed;
+        if (digital || borrowed) form.elements.condition.value = '';
+        $('acquired-field').hidden = borrowed;
+        $('location-label').textContent = borrowed ? 'Borrowed from' : digital ? 'Where it lives (app or store)' : 'Where it lives';
+        form.elements.location.placeholder = borrowed ? 'e.g. the library, Libby' :
+            digital ? 'e.g. Kindle, Libby, Libro.fm' : 'e.g. Living room, top shelf';
+        if (current && !current.id) $('save-button').textContent = borrowed ? 'Add to my books' : 'Add to the shelf';
     }
     form.elements.format.addEventListener('change', updateFormatFields);
+    $('owned-yes').addEventListener('change', updateFormatFields);
+    $('owned-no').addEventListener('change', updateFormatFields);
+
+    // ---- Readings ----
+
+    function today() { return new Date().toLocaleDateString('en-CA'); }   // YYYY-MM-DD, local
+
+    function readingHTML(r) {
+        r = r || {};
+        var stars = '<option value="">No rating</option>' + [5, 4, 3, 2, 1].map(function (n) {
+            return '<option value="' + n + '"' + (r.rating === n ? ' selected' : '') + '>' + STARS[n] + '</option>';
+        }).join('');
+        return '<div class="reading">' +
+            '<label>Started <input type="date" data-k="started" value="' + esc(r.started || '') + '"></label>' +
+            '<label>Finished <input type="date" data-k="finished" value="' + esc(r.finished || '') + '"></label>' +
+            '<label>Rating <select data-k="rating">' + stars + '</select></label>' +
+            '<label class="dnf"><input type="checkbox" data-k="abandoned"' + (r.abandoned ? ' checked' : '') + '> Didn’t finish</label>' +
+            '<button type="button" class="remove" title="Remove this reading" aria-label="Remove this reading">×</button>' +
+            '<label class="rnotes"><input data-k="notes" placeholder="Thoughts (optional)" value="' + esc(r.notes || '') + '"></label>' +
+            '</div>';
+    }
+
+    function renderReadings(list) {
+        $('readings').innerHTML = (list || []).map(readingHTML).join('');
+    }
+
+    function collectReadings() {
+        return Array.prototype.map.call($('readings').querySelectorAll('.reading'), function (row) {
+            var r = {};
+            row.querySelectorAll('[data-k]').forEach(function (el) {
+                r[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
+            });
+            return r;
+        });
+    }
+
+    function lastRow() {
+        var rows = $('readings').querySelectorAll('.reading');
+        return rows[rows.length - 1];
+    }
+
+    function addRow(r) {
+        $('readings').insertAdjacentHTML('beforeend', readingHTML(r));
+        return lastRow();
+    }
+
+    $('readings').addEventListener('click', function (e) {
+        if (e.target.classList.contains('remove')) e.target.closest('.reading').remove();
+    });
+
+    $('add-reading').addEventListener('click', function () {
+        addRow().querySelector('[data-k=started]').focus();
+    });
+
+    $('start-today').addEventListener('click', function () {
+        var row = lastRow();
+        var blank = row && !row.querySelector('[data-k=started]').value && !row.querySelector('[data-k=finished]').value;
+        if (blank) row.querySelector('[data-k=started]').value = today();
+        else addRow({ started: today() });
+        $('want-to-read').checked = false;
+    });
+
+    $('finish-today').addEventListener('click', function () {
+        var row = lastRow();
+        var open = row && !row.querySelector('[data-k=finished]').value && !row.querySelector('[data-k=abandoned]').checked;
+        if (open) row.querySelector('[data-k=finished]').value = today();
+        else row = addRow({ finished: today() });
+        $('want-to-read').checked = false;
+        row.querySelector('[data-k=rating]').focus();
+    });
 
     function openEditor(data, id) {
         current = { id: id || null, data: data };
@@ -282,8 +445,11 @@
             isbn13: data.isbn13 || ''
         });
         Array.prototype.forEach.call(form.elements, function (el) {
-            if (el.name && values[el.name] != null) el.value = values[el.name];
+            if (el.name && el.type !== 'radio' && values[el.name] != null) el.value = values[el.name];
         });
+        $(data.owned === false ? 'owned-no' : 'owned-yes').checked = true;
+        $('want-to-read').checked = !!data.want_to_read;
+        renderReadings(data.readings);
         updateFormatFields();
         setCover(id ? data.thumb_url : data.cover_url);
         $('source').textContent = data.source ? 'From ' + data.source : '';
@@ -294,8 +460,13 @@
         $('dupes').hidden = !copies.length;
         if (copies.length) {
             var same = copies.some(function (c) { return c.same_edition; });
-            $('dupes').textContent = (same ? 'This edition is already on the shelf' : 'Another copy of this book is already on the shelf') +
-                ' (' + copies.map(function (c) { return c.title; }).join(', ') + '). You can still add it as a second copy.';
+            var allBorrowed = copies.every(function (c) { return c.owned === false; });
+            $('dupes').innerHTML = esc(same ? 'This edition is already in your books' : 'Another edition of this book is already in your books') +
+                (allBorrowed ? ' (borrowed before)' : '') + ': ' +
+                copies.map(function (c) {
+                    return '<button type="button" class="link" data-open="' + c.id + '">' + esc(c.title) + '</button>';
+                }).join(', ') +
+                '. Reading it again? Open that one and add a reading. Or add this as a new copy.';
         }
 
         $('editor').hidden = false;
@@ -307,6 +478,11 @@
         $('editor').hidden = true;
         current = null;
     }
+
+    $('dupes').addEventListener('click', function (e) {
+        var id = e.target.dataset && e.target.dataset.open;
+        if (id) openShelfBook(+id);
+    });
 
     $('cover-file').addEventListener('change', function () {
         var file = this.files[0];
@@ -342,7 +518,12 @@
     form.addEventListener('submit', function (e) {
         e.preventDefault();
         var data = {};
-        Array.prototype.forEach.call(form.elements, function (el) { if (el.name) data[el.name] = el.value; });
+        Array.prototype.forEach.call(form.elements, function (el) {
+            if (el.name && el.type !== 'radio' && el.type !== 'checkbox') data[el.name] = el.value;
+        });
+        data.owned = $('owned-yes').checked;
+        data.want_to_read = $('want-to-read').checked;
+        data.readings = collectReadings();
         ['ol_work_id', 'ol_edition_id', 'google_id', 'isbn10'].forEach(function (k) {
             if (current.data[k]) data[k] = current.data[k];
         });

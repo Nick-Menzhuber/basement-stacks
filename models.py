@@ -252,9 +252,30 @@ class Book(db.Model):
     acquired = db.Column(db.String(300), nullable=True)       # when / where, free text
     notes = db.Column(db.Text, nullable=True)
     hidden = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    # Reading log: borrowed books (library, Libby) count too, they just aren't ours.
+    # Added after the table went live: books.ensure_columns adds them on startup.
+    owned = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+    want_to_read = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
 
     cover = db.deferred(db.Column(db.LargeBinary, nullable=True))         # JPEG
     cover_thumb = db.deferred(db.Column(db.LargeBinary, nullable=True))   # JPEG, small
     has_cover = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     cover_version = db.Column(db.Integer, nullable=False, default=0, server_default='0')
     date_added = db.Column(db.DateTime, nullable=False)
+
+
+class Reading(db.Model):
+    """One time through a book: rereads get their own row."""
+    __tablename__ = 'book_readings'
+
+    id = db.Column(db.Integer, primary_key=True)
+    book_id = db.Column(db.Integer, db.ForeignKey('books.id', ondelete='CASCADE'), nullable=False, index=True)
+    started = db.Column(db.Date, nullable=True)
+    finished = db.Column(db.Date, nullable=True)
+    abandoned = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    rating = db.Column(db.SmallInteger, nullable=True)      # 1-5
+    notes = db.Column(db.Text, nullable=True)
+
+    book = db.relationship('Book', backref=db.backref(
+        'readings', lazy=True, cascade='all, delete-orphan',
+        order_by='(Reading.started.is_(None), Reading.started, Reading.id)'))
