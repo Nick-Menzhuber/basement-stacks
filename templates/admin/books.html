@@ -60,13 +60,13 @@
                 <label>ISBN <input name="isbn13" inputmode="numeric"></label>
 
                 <h3 class="wide">Our copy</h3>
-                <label>Condition
+                <label id="condition-field">Condition
                     <select name="condition">
                         <option value=""></option>
                         {% for c in conditions %}<option>{{ c }}</option>{% endfor %}
                     </select>
                 </label>
-                <label>Where it lives <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
+                <label><span id="location-label">Where it lives</span> <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
                 <label class="wide">Acquired <input name="acquired" placeholder="When and where, e.g. 2019, Powell's"></label>
                 <label class="wide">Notes <textarea name="notes" rows="2"></textarea></label>
                 <details class="wide">
@@ -94,6 +94,7 @@
 </section>
 
 <style>
+    [hidden] { display: none !important; }
     .count { font-size: 0.9rem; color: #777; font-weight: normal; }
     .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
     .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
@@ -236,7 +237,8 @@
         $('book-count').textContent = shelf.length ? shelf.length + (shelf.length === 1 ? ' book' : ' books') : '';
         $('empty').hidden = shelf.length > 0;
         $('book-list').innerHTML = rows.map(function (b) {
-            var meta = [b.authors, b.publish_year || b.first_published, b.location].filter(Boolean).join(' · ');
+            var digital = DIGITAL.indexOf(b.format) !== -1 ? b.format : null;
+            var meta = [b.authors, b.publish_year || b.first_published, digital, b.location].filter(Boolean).join(' · ');
             return '<li data-id="' + b.id + '">' + thumbHTML(b.thumb_url) +
                 '<span class="info"><span class="name">' + esc(b.title) + '</span>' +
                 '<span class="meta">' + esc(meta) + '</span></span></li>';
@@ -257,6 +259,17 @@
         $('cover-preview').innerHTML = url ? '<img src="' + esc(url) + '" alt="">' : '<span>No cover</span>';
     }
 
+    // E-books and audiobooks have no condition, and live in an app, not on a shelf
+    var DIGITAL = {{ digital_formats|tojson }};
+    function updateFormatFields() {
+        var digital = DIGITAL.indexOf(form.elements.format.value) !== -1;
+        $('condition-field').hidden = digital;
+        if (digital) form.elements.condition.value = '';
+        $('location-label').textContent = digital ? 'Where it lives (app or store)' : 'Where it lives';
+        form.elements.location.placeholder = digital ? 'e.g. Kindle, Libby, Libro.fm' : 'e.g. Living room, top shelf';
+    }
+    form.elements.format.addEventListener('change', updateFormatFields);
+
     function openEditor(data, id) {
         current = { id: id || null, data: data };
         coverUrl = id ? null : (data.cover_url || null);
@@ -271,6 +284,7 @@
         Array.prototype.forEach.call(form.elements, function (el) {
             if (el.name && values[el.name] != null) el.value = values[el.name];
         });
+        updateFormatFields();
         setCover(id ? data.thumb_url : data.cover_url);
         $('source').textContent = data.source ? 'From ' + data.source : '';
         $('save-button').textContent = id ? 'Save changes' : 'Add to the shelf';

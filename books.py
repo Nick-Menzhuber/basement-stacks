@@ -44,7 +44,9 @@ MAX_PIXELS = 80_000_000
 COVER_HOSTS = {'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com'}
 
 CONDITIONS = ['Fine', 'Very good', 'Good', 'Fair', 'Poor']
-FORMATS = ['Hardcover', 'Paperback', 'Mass market paperback', 'Trade paperback', 'Other']
+FORMATS = ['Hardcover', 'Paperback', 'Mass market paperback', 'Trade paperback',
+           'E-book', 'Audiobook', 'Other']
+DIGITAL_FORMATS = ['E-book', 'Audiobook']
 
 
 class BookError(ValueError):
@@ -125,6 +127,10 @@ def _year(date_text):
 
 def _format(physical):
     p = (physical or '').lower()
+    if 'audio' in p or 'mp3' in p:
+        return 'Audiobook'
+    if 'ebook' in p or 'e-book' in p or 'electronic' in p or 'kindle' in p or 'epub' in p:
+        return 'E-book'
     if 'mass market' in p:
         return 'Mass market paperback'
     if 'trade' in p and 'paper' in p:

@@ -489,7 +489,8 @@ from models import Book
 @login_required
 def books_admin():
     return render_template('admin/books.html',
-                           conditions=book_lookup.CONDITIONS, formats=book_lookup.FORMATS)
+                           conditions=book_lookup.CONDITIONS, formats=book_lookup.FORMATS,
+                           digital_formats=book_lookup.DIGITAL_FORMATS)
 
 @admin_bp.route('/api/books', methods=['GET'])
 @login_required
