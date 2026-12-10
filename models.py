@@ -220,3 +220,41 @@ class Game(db.Model):
     max_playtime = db.Column(db.Integer, nullable=True)
     hidden = db.Column(db.Boolean, nullable=False, default=False)
     date_added = db.Column(db.DateTime, nullable=True)
+
+
+class Book(db.Model):
+    """A book we own: one row per copy. Looked up from Open Library (or Google
+    Books) in the admin tool, or typed in by hand for books the databases don't know.
+    The cover columns are deferred so lists stay light."""
+    __tablename__ = 'books'
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(500), nullable=False)
+    subtitle = db.Column(db.String(500), nullable=True)
+    authors = db.Column(db.String(500), nullable=True)        # 'Name, Name' as credited
+    author_sort = db.Column(db.String(300), nullable=True)    # 'le guin, ursula k.'
+    publisher = db.Column(db.String(300), nullable=True)
+    publish_year = db.Column(db.Integer, nullable=True)       # this edition
+    first_published = db.Column(db.Integer, nullable=True)    # the work
+    pages = db.Column(db.Integer, nullable=True)
+    format = db.Column(db.String(50), nullable=True)
+    isbn13 = db.Column(db.String(13), nullable=True, index=True)
+    isbn10 = db.Column(db.String(10), nullable=True)
+    ol_work_id = db.Column(db.String(20), nullable=True, index=True)    # the book, any edition
+    ol_edition_id = db.Column(db.String(20), nullable=True)             # this edition
+    google_id = db.Column(db.String(30), nullable=True)
+    description = db.Column(db.Text, nullable=True)
+    subjects = db.Column(db.String(1000), nullable=True)
+
+    # Our copy
+    condition = db.Column(db.String(30), nullable=True)
+    location = db.Column(db.String(200), nullable=True)
+    acquired = db.Column(db.String(300), nullable=True)       # when / where, free text
+    notes = db.Column(db.Text, nullable=True)
+    hidden = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+
+    cover = db.deferred(db.Column(db.LargeBinary, nullable=True))         # JPEG
+    cover_thumb = db.deferred(db.Column(db.LargeBinary, nullable=True))   # JPEG, small
+    has_cover = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    cover_version = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    date_added = db.Column(db.DateTime, nullable=False)

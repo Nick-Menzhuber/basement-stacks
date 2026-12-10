@@ -1,0 +1,484 @@
+"""Books: look up by ISBN or title/author, then save a copy to the shelf.
+
+Open Library is the main source (no key needed). Google Books fills in when Open
+Library has nothing, or is missing authors or a cover. Covers are downloaded and
+stored in the database, like the screensaver photos: the repo is public and
+Railway's disk is wiped on every deploy.
+
+A Book row is one copy we own. It keeps the Open Library work ID (the book, in any
+edition) apart from the edition ID (this printing), the way a release keeps its
+Discogs master ID apart from its release ID.
+"""
+import io
+import os
+import re
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+import requests
+from PIL import Image, ImageOps
+
+try:  # phone photos of covers arrive as HEIC
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
+from models import db, Book
+
+OL = 'https://openlibrary.org'
+COVERS = 'https://covers.openlibrary.org'
+GOOGLE = 'https://www.googleapis.com/books/v1/volumes'
+
+# Open Library asks heavy users for a User-Agent it can get in touch through.
+# The same contact the MusicBrainz client uses, if one is set on the server.
+_contact = os.environ.get('MUSICBRAINZ_CONTACT')
+HEADERS = {'User-Agent': 'BasementStacks/1.0' + (f' ( {_contact} )' if _contact else '')}
+TIMEOUT = 12
+
+COVER_SIZE = 900     # longest edge, px
+THUMB_SIZE = 240
+MAX_PIXELS = 80_000_000
+
+# Hosts a cover may be downloaded from (the browser sends the URL it previewed)
+COVER_HOSTS = {'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com'}
+
+CONDITIONS = ['Fine', 'Very good', 'Good', 'Fair', 'Poor']
+FORMATS = ['Hardcover', 'Paperback', 'Mass market paperback', 'Trade paperback', 'Other']
+
+
+class BookError(ValueError):
+    pass
+
+
+# ---- ISBNs ----
+
+def _isbn10_ok(s):
+    total = sum((10 - i) * (10 if c == 'X' else int(c)) for i, c in enumerate(s))
+    return total % 11 == 0
+
+
+def _isbn13_check(first12):
+    total = sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(first12))
+    return str((10 - total % 10) % 10)
+
+
+def normalize_isbn(text):
+    """Typed or scanned text -> ISBN-13, or None if it isn't a valid ISBN.
+    Takes ISBN-10s, hyphens and spaces, and the 5-digit price add-on some
+    scanners read off the barcode along with it."""
+    s = re.sub(r'[^0-9Xx]', '', text or '').upper()
+    if len(s) in (17, 18) and s[:3] in ('978', '979'):
+        s = s[:13]                       # EAN-13 + price add-on
+    if len(s) == 10 and re.fullmatch(r'\d{9}[\dX]', s) and _isbn10_ok(s):
+        core = '978' + s[:9]
+        return core + _isbn13_check(core)
+    if len(s) == 13 and s.isdigit() and s[:3] in ('978', '979') and _isbn13_check(s[:12]) == s[12]:
+        return s
+    return None
+
+
+def isbn10_of(isbn13):
+    if not isbn13 or not isbn13.startswith('978'):
+        return None
+    core = isbn13[3:12]
+    total = sum((10 - i) * int(c) for i, c in enumerate(core))
+    check = (11 - total % 11) % 11
+    return core + ('X' if check == 10 else str(check))
+
+
+# ---- Fetching ----
+
+def _get_json(url, **params):
+    try:
+        r = requests.get(url, params=params or None, headers=HEADERS, timeout=TIMEOUT)
+    except requests.RequestException:
+        raise BookError("Couldn't reach the book database. Try again in a moment?")
+    if r.status_code == 404:
+        return None
+    if r.status_code == 429:
+        raise BookError('The book database says slow down. Try again in a minute.')
+    if not r.ok:
+        raise BookError(f'The book database had a problem ({r.status_code}). Try again?')
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def _key_id(key):
+    """'/works/OL123W' -> 'OL123W'"""
+    return key.rsplit('/', 1)[-1] if key else None
+
+
+def _text(value):
+    """Open Library text fields are either a string or {'type': ..., 'value': ...}."""
+    if isinstance(value, dict):
+        value = value.get('value')
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _year(date_text):
+    m = re.search(r'\b(1[4-9]\d\d|20\d\d)\b', date_text or '')
+    return int(m.group(1)) if m else None
+
+
+def _format(physical):
+    p = (physical or '').lower()
+    if 'mass market' in p:
+        return 'Mass market paperback'
+    if 'trade' in p and 'paper' in p:
+        return 'Trade paperback'
+    if 'hard' in p or 'cloth' in p:
+        return 'Hardcover'
+    if 'paper' in p or 'soft' in p:
+        return 'Paperback'
+    return None
+
+
+def _author_names(keys):
+    names = []
+    for key in keys[:6]:
+        author = _get_json(f'{OL}{key}.json')
+        if author and author.get('name'):
+            names.append(author['name'])
+    return names
+
+
+def _blank(isbn=None):
+    return {
+        'title': None, 'subtitle': None, 'authors': [], 'publisher': None,
+        'publish_year': None, 'pages': None, 'format': None,
+        'isbn13': isbn, 'isbn10': isbn10_of(isbn) if isbn else None,
+        'ol_work_id': None, 'ol_edition_id': None, 'google_id': None,
+        'first_published': None, 'description': None, 'subjects': [],
+        'cover_url': None, 'source': None,
+    }
+
+
+def _from_open_library(isbn):
+    edition = _get_json(f'{OL}/isbn/{isbn}.json')
+    if not edition or edition.get('type', {}).get('key') == '/type/redirect':
+        return None
+    book = _blank(isbn)
+    book['source'] = 'Open Library'
+    book['title'] = edition.get('title')
+    book['subtitle'] = edition.get('subtitle')
+    book['publisher'] = (edition.get('publishers') or [None])[0]
+    book['publish_year'] = _year(edition.get('publish_date'))
+    book['pages'] = edition.get('number_of_pages')
+    book['format'] = _format(edition.get('physical_format'))
+    book['ol_edition_id'] = _key_id(edition.get('key'))
+    book['isbn10'] = (edition.get('isbn_10') or [book['isbn10']])[0]
+    book['description'] = _text(edition.get('description'))
+    covers = [c for c in edition.get('covers') or [] if c and c > 0]
+
+    work = None
+    if edition.get('works'):
+        book['ol_work_id'] = _key_id(edition['works'][0].get('key'))
+        work = _get_json(f'{OL}/works/{book["ol_work_id"]}.json')
+
+    author_keys = [a['key'] for a in edition.get('authors') or [] if a.get('key')]
+    if work:
+        if not author_keys:
+            author_keys = [a['author']['key'] for a in work.get('authors') or []
+                           if isinstance(a.get('author'), dict) and a['author'].get('key')]
+        book['description'] = book['description'] or _text(work.get('description'))
+        book['subjects'] = [s for s in work.get('subjects') or []
+                            if isinstance(s, str) and ':' not in s][:12]
+        book['first_published'] = _year(work.get('first_publish_date'))
+        if not covers:
+            covers = [c for c in work.get('covers') or [] if c and c > 0]
+    book['authors'] = _author_names(author_keys)
+    if not book['first_published']:
+        try:   # the work record often lacks it; search has it worked out
+            hit = (_get_json(f'{OL}/search.json', isbn=isbn, fields='first_publish_year', limit=1) or {})
+            book['first_published'] = ((hit.get('docs') or [{}])[0]).get('first_publish_year')
+        except BookError:
+            pass
+
+    if covers:
+        book['cover_url'] = f'{COVERS}/b/id/{covers[0]}-L.jpg'
+    return book
+
+
+def _google_params(q):
+    params = {'q': q, 'maxResults': 5, 'printType': 'books'}
+    if os.environ.get('GOOGLE_BOOKS_API_KEY'):
+        params['key'] = os.environ['GOOGLE_BOOKS_API_KEY']
+    return params
+
+
+def _google_cover(info):
+    links = info.get('imageLinks') or {}
+    url = links.get('thumbnail') or links.get('smallThumbnail')
+    if not url:
+        return None
+    url = url.replace('http://', 'https://').replace('&edge=curl', '')
+    return re.sub(r'zoom=\d', 'zoom=1', url)
+
+
+def _from_google_volume(item, isbn=None):
+    info = item.get('volumeInfo') or {}
+    ids = {i.get('type'): i.get('identifier') for i in info.get('industryIdentifiers') or []}
+    book = _blank(isbn or normalize_isbn(ids.get('ISBN_13') or ids.get('ISBN_10') or ''))
+    book['source'] = 'Google Books'
+    book['google_id'] = item.get('id')
+    book['title'] = info.get('title')
+    book['subtitle'] = info.get('subtitle')
+    book['authors'] = info.get('authors') or []
+    book['publisher'] = info.get('publisher')
+    book['publish_year'] = _year(info.get('publishedDate'))
+    book['pages'] = info.get('pageCount') or None
+    book['description'] = info.get('description')
+    book['subjects'] = info.get('categories') or []
+    book['cover_url'] = _google_cover(info)
+    return book
+
+
+def _from_google(isbn):
+    try:
+        data = _get_json(GOOGLE, **_google_params(f'isbn:{isbn}'))
+    except BookError:
+        return None          # Google is only the backup: don't fail the lookup over it
+    items = (data or {}).get('items') or []
+    return _from_google_volume(items[0], isbn) if items else None
+
+
+def lookup_isbn(isbn):
+    """ISBN-13 -> book dict (see _blank), or None if neither source knows it."""
+    book = _from_open_library(isbn)
+    if book and book['title'] and book['authors'] and book['cover_url']:
+        return book
+    google = _from_google(isbn)
+    if not book:
+        return google
+    if google:   # fill the gaps in a thin Open Library record
+        for field in ('title', 'subtitle', 'publisher', 'publish_year', 'pages',
+                      'description', 'cover_url', 'google_id'):
+            book[field] = book[field] or google[field]
+        book['authors'] = book['authors'] or google['authors']
+        book['subjects'] = book['subjects'] or google['subjects']
+        book['source'] = 'Open Library + Google Books'
+    return book
+
+
+SEARCH_FIELDS = ('key,title,subtitle,author_name,first_publish_year,cover_i,'
+                 'edition_count,publisher')
+
+
+def search(title=None, author=None):
+    """Title and/or author -> up to 12 matches, for books with no ISBN (or none
+    that the databases know). Results are works, not a particular edition."""
+    params = {'limit': 12, 'fields': SEARCH_FIELDS}
+    if title:
+        params['title'] = title
+    if author:
+        params['author'] = author
+    data = _get_json(f'{OL}/search.json', **params) or {}
+    results = []
+    for doc in data.get('docs') or []:
+        book = _blank()
+        book['source'] = 'Open Library'
+        book['title'] = doc.get('title')
+        book['subtitle'] = doc.get('subtitle')
+        book['authors'] = (doc.get('author_name') or [])[:6]
+        book['first_published'] = doc.get('first_publish_year')
+        book['ol_work_id'] = _key_id(doc.get('key'))
+        book['edition_count'] = doc.get('edition_count')
+        if doc.get('cover_i'):
+            book['cover_url'] = f'{COVERS}/b/id/{doc["cover_i"]}-L.jpg'
+        results.append(book)
+    if results:
+        return results
+    q = ' '.join(filter(None, [f'intitle:{title}' if title else None,
+                               f'inauthor:{author}' if author else None]))
+    try:
+        data = _get_json(GOOGLE, **_google_params(q)) or {}
+    except BookError:
+        return []
+    return [_from_google_volume(item) for item in data.get('items') or []]
+
+
+def work_details(work_id):
+    """Description and subjects for a work picked from search results."""
+    work = _get_json(f'{OL}/works/{work_id}.json') or {}
+    return {
+        'description': _text(work.get('description')),
+        'subjects': [s for s in work.get('subjects') or [] if isinstance(s, str) and ':' not in s][:12],
+    }
+
+
+# ---- Covers ----
+
+def _jpeg(img, quality):
+    buf = io.BytesIO()
+    img.save(buf, 'JPEG', quality=quality, optimize=True, progressive=True)
+    return buf.getvalue()
+
+
+def process_cover(stream):
+    """Image file or bytes stream -> (cover_jpeg, thumb_jpeg)."""
+    try:
+        img = Image.open(stream)
+        if img.width * img.height > MAX_PIXELS:
+            raise BookError('That image is too big')
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ('RGB', 'L'):
+            img = img.convert('RGBA')
+            flat = Image.new('RGB', img.size, (255, 255, 255))
+            flat.paste(img, mask=img.split()[-1])
+            img = flat
+        img = img.convert('RGB')
+    except BookError:
+        raise
+    except Exception:
+        raise BookError("That doesn't look like an image")
+    if img.width < 40 or img.height < 40:
+        raise BookError('That cover is too small to use')   # placeholder pixels
+    cover = img.copy()
+    cover.thumbnail((COVER_SIZE, COVER_SIZE), Image.LANCZOS)
+    thumb = img.copy()
+    thumb.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.LANCZOS)
+    return _jpeg(cover, 85), _jpeg(thumb, 80)
+
+
+def download_cover(url):
+    """Fetch a cover the lookup found. Only from the book databases' own hosts."""
+    host = (urlparse(url).hostname or '').lower()
+    if urlparse(url).scheme != 'https' or host not in COVER_HOSTS:
+        raise BookError("Covers can only come from Open Library or Google Books")
+    if host == 'covers.openlibrary.org' and 'default=' not in url:
+        url += ('&' if '?' in url else '?') + 'default=false'   # 404, not a blank image
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=20)
+    except requests.RequestException:
+        raise BookError("Couldn't download the cover")
+    if not r.ok:
+        raise BookError("Couldn't download the cover")
+    return process_cover(io.BytesIO(r.content))
+
+
+# ---- Saving ----
+
+TEXT_FIELDS = {   # field -> max length
+    'title': 500, 'subtitle': 500, 'authors': 500, 'publisher': 300, 'format': 50,
+    'isbn13': 13, 'isbn10': 10, 'ol_work_id': 20, 'ol_edition_id': 20, 'google_id': 30,
+    'condition': 30, 'location': 200, 'acquired': 300,
+}
+LONG_FIELDS = ('description', 'notes')
+INT_FIELDS = ('publish_year', 'first_published', 'pages')
+
+
+def author_sort(authors):
+    """'Ursula K. Le Guin, Someone Else' -> 'le guin, ursula k.' for shelving by surname."""
+    first = (authors or '').split(',')[0].strip()
+    if not first:
+        return None
+    parts = first.split()
+    particles = {'le', 'la', 'de', 'du', 'van', 'von', 'der', 'den', 'da', 'di', 'del', 'st.'}
+    suffixes = {'jr.', 'jr', 'sr.', 'sr', 'ii', 'iii', 'iv'}
+    while len(parts) > 1 and parts[-1].lower().strip(',') in suffixes:
+        parts.pop()
+    i = len(parts) - 1
+    while i > 1 and parts[i - 1].lower() in particles:
+        i -= 1
+    surname, given = ' '.join(parts[i:]), ' '.join(parts[:i])
+    return (f'{surname}, {given}' if given else surname).lower()[:300]
+
+
+def _clean(data):
+    out = {}
+    for field, length in TEXT_FIELDS.items():
+        if field in data:
+            value = data[field]
+            if field == 'authors' and isinstance(value, list):
+                value = ', '.join(v for v in value if v)
+            value = (str(value).strip() if value is not None else '') or None
+            out[field] = value[:length] if value else None
+    for field in LONG_FIELDS:
+        if field in data:
+            out[field] = (str(data[field] or '').strip() or None)
+    for field in INT_FIELDS:
+        if field in data:
+            try:
+                out[field] = int(data[field]) if str(data[field] or '').strip() else None
+            except (TypeError, ValueError):
+                raise BookError(f'{field.replace("_", " ").capitalize()} should be a number')
+    if 'subjects' in data:
+        subjects = data['subjects']
+        if isinstance(subjects, list):
+            subjects = ', '.join(s for s in subjects if s)
+        out['subjects'] = (subjects or '').strip()[:1000] or None
+    if 'isbn13' in out and out['isbn13']:
+        isbn = normalize_isbn(out['isbn13'])
+        if not isbn:
+            raise BookError("That ISBN doesn't check out")
+        out['isbn13'] = isbn
+        out['isbn10'] = out.get('isbn10') or isbn10_of(isbn)
+    return out
+
+
+def save_book(data, book=None, cover_upload=None):
+    """Create or update a Book from the admin form. data is the form's JSON;
+    cover_upload is an uploaded file stream, which wins over data['cover_url']."""
+    fields = _clean(data)
+    if book is None:
+        if not fields.get('title'):
+            raise BookError('A book needs a title')
+        book = Book(date_added=datetime.now(timezone.utc).replace(tzinfo=None))
+        db.session.add(book)
+    elif 'title' in fields and not fields['title']:
+        raise BookError('A book needs a title')
+    for field, value in fields.items():
+        setattr(book, field, value)
+    book.author_sort = author_sort(book.authors)
+
+    cover_failed = False
+    if cover_upload is not None:
+        book.cover, book.cover_thumb = process_cover(cover_upload)
+        book.has_cover = True
+        book.cover_version = (book.cover_version or 0) + 1
+    elif data.get('remove_cover'):
+        book.cover = book.cover_thumb = None
+        book.has_cover = False
+    elif data.get('cover_url'):
+        try:
+            book.cover, book.cover_thumb = download_cover(data['cover_url'])
+            book.has_cover = True
+            book.cover_version = (book.cover_version or 0) + 1
+        except BookError:
+            cover_failed = True    # save the book anyway; a cover can come later
+    if book.has_cover is None:
+        book.has_cover = False
+    db.session.commit()
+    return book, cover_failed
+
+
+def book_dict(book):
+    return {
+        'id': book.id, 'title': book.title, 'subtitle': book.subtitle,
+        'authors': book.authors, 'publisher': book.publisher,
+        'publish_year': book.publish_year, 'first_published': book.first_published,
+        'pages': book.pages, 'format': book.format,
+        'isbn13': book.isbn13, 'isbn10': book.isbn10,
+        'ol_work_id': book.ol_work_id, 'ol_edition_id': book.ol_edition_id,
+        'google_id': book.google_id,
+        'description': book.description, 'subjects': book.subjects,
+        'condition': book.condition, 'location': book.location,
+        'acquired': book.acquired, 'notes': book.notes,
+        'hidden': book.hidden,
+        'thumb_url': f'/admin/books/{book.id}/thumb.jpg?v={book.cover_version or 0}' if book.has_cover else None,
+    }
+
+
+def copies_of(isbn13=None, ol_work_id=None):
+    """Books already on the shelf that look like the same book: warn before a double."""
+    clauses = []
+    if isbn13:
+        clauses.append(Book.isbn13 == isbn13)
+    if ol_work_id:
+        clauses.append(Book.ol_work_id == ol_work_id)
+    if not clauses:
+        return []
+    return Book.query.filter(db.or_(*clauses)).order_by(Book.id).all()

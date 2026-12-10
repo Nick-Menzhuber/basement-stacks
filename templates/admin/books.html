@@ -1,0 +1,498 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Books <span id="book-count" class="count"></span></h2>
+
+<section id="finder" class="panel">
+    <form id="isbn-form" class="row" autocomplete="off">
+        <input type="text" id="isbn" inputmode="numeric" placeholder="ISBN (from the back cover or copyright page)" aria-label="ISBN">
+        <button type="submit">Look up</button>
+        <button type="button" id="scan-button" class="secondary" title="Scan the barcode with your camera">Scan</button>
+    </form>
+
+    <div id="scanner" hidden>
+        <div id="scanner-view"></div>
+        <p class="hint">Point the camera at the barcode on the back. It reads the one that starts with 978 or 979.</p>
+        <button type="button" id="scan-cancel" class="secondary">Stop scanning</button>
+    </div>
+
+    <details id="search-box">
+        <summary>No ISBN? Search by title and author</summary>
+        <form id="search-form" class="row" autocomplete="off">
+            <input type="text" id="search-title" placeholder="Title" aria-label="Title">
+            <input type="text" id="search-author" placeholder="Author" aria-label="Author">
+            <button type="submit">Search</button>
+        </form>
+        <p class="hint">Or <a href="#" id="manual-link">fill one in by hand</a>.</p>
+    </details>
+
+    <p id="status" role="status"></p>
+    <ul id="results"></ul>
+</section>
+
+<section id="editor" class="panel" hidden>
+    <div id="dupes" class="notice" hidden></div>
+    <form id="book-form" autocomplete="off">
+        <div class="editor-grid">
+            <div class="cover-col">
+                <div id="cover-preview" class="cover"><span>No cover</span></div>
+                <label class="file-button">
+                    Use my own photo
+                    <input type="file" id="cover-file" accept="image/*">
+                </label>
+                <button type="button" id="cover-remove" class="link">No cover</button>
+                <p id="source" class="hint"></p>
+            </div>
+            <div class="fields">
+                <label class="wide">Title <input name="title" required></label>
+                <label class="wide">Subtitle <input name="subtitle"></label>
+                <label class="wide">Author(s) <input name="authors" placeholder="Separate with commas"></label>
+                <label>Publisher <input name="publisher"></label>
+                <label>Year (this edition) <input name="publish_year" inputmode="numeric"></label>
+                <label>First published <input name="first_published" inputmode="numeric"></label>
+                <label>Pages <input name="pages" inputmode="numeric"></label>
+                <label>Format
+                    <select name="format">
+                        <option value=""></option>
+                        {% for f in formats %}<option>{{ f }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>ISBN <input name="isbn13" inputmode="numeric"></label>
+
+                <h3 class="wide">Our copy</h3>
+                <label>Condition
+                    <select name="condition">
+                        <option value=""></option>
+                        {% for c in conditions %}<option>{{ c }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>Where it lives <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
+                <label class="wide">Acquired <input name="acquired" placeholder="When and where, e.g. 2019, Powell's"></label>
+                <label class="wide">Notes <textarea name="notes" rows="2"></textarea></label>
+                <details class="wide">
+                    <summary>Description and subjects</summary>
+                    <label>Description <textarea name="description" rows="5"></textarea></label>
+                    <label>Subjects <input name="subjects" placeholder="Separate with commas"></label>
+                </details>
+            </div>
+        </div>
+        <datalist id="locations"></datalist>
+        <div class="actions">
+            <button type="submit" id="save-button">Add to the shelf</button>
+            <button type="button" id="cancel-button" class="secondary">Cancel</button>
+            <button type="button" id="delete-button" class="danger" hidden>Delete</button>
+        </div>
+    </form>
+</section>
+
+<section id="shelf">
+    <div class="search-bar">
+        <input type="text" id="shelf-filter" placeholder="Filter the shelf by title or author..." autocomplete="off">
+    </div>
+    <ul id="book-list"></ul>
+    <p id="empty" class="hint" hidden>No books yet. Look one up above.</p>
+</section>
+
+<style>
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .row input { flex: 1 1 180px; }
+    input, select, textarea {
+        padding: 0.55rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit; width: 100%;
+    }
+    .row input { width: auto; min-width: 0; }
+    #isbn-form { flex-wrap: nowrap; }
+    #isbn-form input { flex: 1 1 0; }
+    button {
+        padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.danger { background: #7c3a3a; margin-left: auto; }
+    button.link { background: none; color: #888; padding: 0.25rem 0; text-decoration: underline; font-size: 0.85rem; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.5rem 0 0; }
+    .hint a { color: #aaa; }
+    #status { margin: 0.75rem 0 0; color: #bbb; font-size: 0.9rem; min-height: 0; }
+    #status:empty { display: none; }
+    #status.error { color: #e08a7a; }
+    details summary { cursor: pointer; color: #aaa; font-size: 0.9rem; margin-top: 0.9rem; }
+    details[open] summary { margin-bottom: 0.6rem; }
+
+    #scanner { margin-top: 0.9rem; }
+    #scanner-view { width: 100%; max-width: 420px; border-radius: 6px; overflow: hidden; background: #000; }
+    #scanner-view video { display: block; width: 100% !important; }
+
+    #results { list-style: none; padding: 0; margin: 0.75rem 0 0; }
+    #results li {
+        display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 0.25rem;
+        border-top: 1px solid #262626; cursor: pointer;
+    }
+    #results li:hover { background: #202020; }
+    .thumb {
+        width: 40px; height: 60px; flex: 0 0 auto; background: #262626; border-radius: 2px;
+        display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .info { display: flex; flex-direction: column; min-width: 0; }
+    .info .name { font-size: 0.95rem; }
+    .info .meta { font-size: 0.78rem; color: #888; }
+    .badge { font-size: 0.72rem; color: #d8b45a; }
+
+    .notice { background: #2b2614; border: 1px solid #5a4c1f; color: #e8d49a; border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 1rem; font-size: 0.9rem; }
+    .editor-grid { display: flex; gap: 1.25rem; align-items: flex-start; }
+    .cover-col { flex: 0 0 150px; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
+    .cover {
+        width: 150px; height: 225px; background: #262626; border-radius: 3px; overflow: hidden;
+        display: flex; align-items: center; justify-content: center; color: #666; font-size: 0.8rem;
+    }
+    .cover img { width: 100%; height: 100%; object-fit: contain; background: #262626; }
+    .file-button {
+        display: inline-block; background: #444; color: #eee; padding: 0.4rem 0.7rem;
+        border-radius: 4px; font-size: 0.85rem; cursor: pointer;
+    }
+    .file-button input { display: none; }
+    .fields { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; min-width: 0; }
+    .fields label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: #999; }
+    .fields .wide { grid-column: 1 / -1; }
+    .fields h3 { margin: 0.6rem 0 0; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.8rem; }
+    .fields details summary { margin-top: 0; }
+    .fields details label { margin-top: 0.5rem; }
+    .actions { display: flex; gap: 0.5rem; margin-top: 1.1rem; }
+
+    #shelf-filter { width: 100%; }
+    #book-list { list-style: none; padding: 0; margin: 0; }
+    #book-list li {
+        display: flex; gap: 0.8rem; align-items: center; padding: 0.5rem 0.25rem;
+        border-top: 1px solid #262626; cursor: pointer;
+    }
+    #book-list li:hover { background: #1a1a1a; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        .editor-grid { flex-direction: column; }
+        .cover-col { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+        .cover { width: 110px; height: 165px; }
+        .fields { grid-template-columns: 1fr; width: 100%; }
+    }
+</style>
+
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var form = $('book-form');
+    var shelf = [];
+    var current = null;      // {id: null|number, data: lookup result or saved book}
+    var coverUrl = null;     // remote cover found by a lookup, sent on save
+    var removeCover = false;
+    var scanner = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    function status(text, isError) {
+        $('status').textContent = text || '';
+        $('status').className = isError ? 'error' : '';
+    }
+
+    function api(url, options) {
+        return fetch(url, options).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/books'; throw new Error('login'); }
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) { var e = new Error(body.error || 'Something went wrong'); e.body = body; throw e; }
+                return body;
+            });
+        });
+    }
+
+    function authorText(a) { return Array.isArray(a) ? a.join(', ') : (a || ''); }
+
+    function thumbHTML(url) {
+        return '<span class="thumb">' + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy">' : '') + '</span>';
+    }
+
+    // ---- Shelf list ----
+
+    function loadShelf() {
+        return api('/admin/api/books').then(function (body) {
+            shelf = body.books;
+            $('locations').innerHTML = body.locations.map(function (l) {
+                return '<option value="' + esc(l) + '">';
+            }).join('');
+            renderShelf();
+        });
+    }
+
+    function renderShelf() {
+        var q = $('shelf-filter').value.trim().toLowerCase();
+        var rows = shelf.filter(function (b) {
+            return !q || (b.title + ' ' + (b.authors || '')).toLowerCase().indexOf(q) !== -1;
+        });
+        $('book-count').textContent = shelf.length ? shelf.length + (shelf.length === 1 ? ' book' : ' books') : '';
+        $('empty').hidden = shelf.length > 0;
+        $('book-list').innerHTML = rows.map(function (b) {
+            var meta = [b.authors, b.publish_year || b.first_published, b.location].filter(Boolean).join(' · ');
+            return '<li data-id="' + b.id + '">' + thumbHTML(b.thumb_url) +
+                '<span class="info"><span class="name">' + esc(b.title) + '</span>' +
+                '<span class="meta">' + esc(meta) + '</span></span></li>';
+        }).join('');
+    }
+
+    $('shelf-filter').addEventListener('input', renderShelf);
+    $('book-list').addEventListener('click', function (e) {
+        var li = e.target.closest('li');
+        if (!li) return;
+        var book = shelf.filter(function (b) { return b.id === +li.dataset.id; })[0];
+        if (book) openEditor(book, book.id);
+    });
+
+    // ---- Editor ----
+
+    function setCover(url) {
+        $('cover-preview').innerHTML = url ? '<img src="' + esc(url) + '" alt="">' : '<span>No cover</span>';
+    }
+
+    function openEditor(data, id) {
+        current = { id: id || null, data: data };
+        coverUrl = id ? null : (data.cover_url || null);
+        removeCover = false;
+        $('cover-file').value = '';
+        form.reset();
+        var values = Object.assign({}, data, {
+            authors: authorText(data.authors),
+            subjects: authorText(data.subjects),
+            isbn13: data.isbn13 || ''
+        });
+        Array.prototype.forEach.call(form.elements, function (el) {
+            if (el.name && values[el.name] != null) el.value = values[el.name];
+        });
+        setCover(id ? data.thumb_url : data.cover_url);
+        $('source').textContent = data.source ? 'From ' + data.source : '';
+        $('save-button').textContent = id ? 'Save changes' : 'Add to the shelf';
+        $('delete-button').hidden = !id;
+
+        var copies = (data.copies || []).filter(function (c) { return c.id !== id; });
+        $('dupes').hidden = !copies.length;
+        if (copies.length) {
+            var same = copies.some(function (c) { return c.same_edition; });
+            $('dupes').textContent = (same ? 'This edition is already on the shelf' : 'Another copy of this book is already on the shelf') +
+                ' (' + copies.map(function (c) { return c.title; }).join(', ') + '). You can still add it as a second copy.';
+        }
+
+        $('editor').hidden = false;
+        $('results').innerHTML = '';
+        $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function closeEditor() {
+        $('editor').hidden = true;
+        current = null;
+    }
+
+    $('cover-file').addEventListener('change', function () {
+        var file = this.files[0];
+        if (!file) return;
+        removeCover = false;
+        var reader = new FileReader();
+        reader.onload = function () { setCover(reader.result); };
+        reader.readAsDataURL(file);   // HEIC won't preview in every browser; it still uploads
+    });
+
+    $('cover-remove').addEventListener('click', function () {
+        $('cover-file').value = '';
+        coverUrl = null;
+        removeCover = true;
+        setCover(null);
+    });
+
+    $('cancel-button').addEventListener('click', function () {
+        closeEditor();
+        status('');
+        $('isbn').focus();
+    });
+
+    $('delete-button').addEventListener('click', function () {
+        if (!current || !current.id || !confirm('Delete "' + current.data.title + '" from the shelf?')) return;
+        api('/admin/api/books/' + current.id, { method: 'DELETE' }).then(function () {
+            status('Deleted "' + current.data.title + '".');
+            closeEditor();
+            loadShelf();
+        }).catch(function (e) { alert(e.message); });
+    });
+
+    form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var data = {};
+        Array.prototype.forEach.call(form.elements, function (el) { if (el.name) data[el.name] = el.value; });
+        ['ol_work_id', 'ol_edition_id', 'google_id', 'isbn10'].forEach(function (k) {
+            if (current.data[k]) data[k] = current.data[k];
+        });
+        if (data.isbn13 !== (current.data.isbn13 || '')) delete data.isbn10;   // ISBN was retyped
+        if (coverUrl) data.cover_url = coverUrl;
+        if (removeCover) data.remove_cover = true;
+
+        var file = $('cover-file').files[0];
+        var options = { method: current.id ? 'PUT' : 'POST' };
+        if (file) {
+            var body = new FormData();
+            body.append('data', JSON.stringify(data));
+            body.append('cover', file);
+            options.body = body;
+        } else {
+            options.headers = { 'Content-Type': 'application/json' };
+            options.body = JSON.stringify(data);
+        }
+        var editing = !!current.id;
+        $('save-button').disabled = true;
+        api(current.id ? '/admin/api/books/' + current.id : '/admin/api/books', options).then(function (res) {
+            var title = res.book.title;
+            status((editing ? 'Saved "' : 'Added "') + title + '".' +
+                (res.cover_failed ? " Couldn't download its cover, though. Edit it to add a photo." : ''), res.cover_failed);
+            closeEditor();
+            $('isbn').value = '';
+            loadShelf();
+            if (!editing) $('isbn').focus();
+        }).catch(function (e) {
+            if (e.message !== 'login') alert(e.message);
+        }).then(function () { $('save-button').disabled = false; });
+    });
+
+    // ---- Lookups ----
+
+    function lookup(isbn) {
+        closeEditor();
+        $('results').innerHTML = '';
+        status('Looking it up...');
+        api('/admin/api/books/lookup?isbn=' + encodeURIComponent(isbn)).then(function (book) {
+            status('');
+            openEditor(book);
+        }).catch(function (e) {
+            if (e.message === 'login') return;
+            status(e.message, true);
+            if (e.body && e.body.isbn13) {
+                $('search-box').open = true;
+                $('search-title').focus();
+            }
+        });
+    }
+
+    $('isbn-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var isbn = $('isbn').value.trim();
+        if (isbn) lookup(isbn);
+    });
+
+    var searchResults = [];
+    $('search-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var title = $('search-title').value.trim(), author = $('search-author').value.trim();
+        if (!title && !author) return;
+        closeEditor();
+        status('Searching...');
+        $('results').innerHTML = '';
+        api('/admin/api/books/search?title=' + encodeURIComponent(title) + '&author=' + encodeURIComponent(author))
+            .then(function (body) {
+                searchResults = body.results;
+                status(searchResults.length ? 'Pick the right one:' : 'Nothing found. Try fewer words, or fill it in by hand.', !searchResults.length);
+                $('results').innerHTML = searchResults.map(function (b, i) {
+                    var meta = [authorText(b.authors), b.first_published,
+                                b.edition_count ? b.edition_count + (b.edition_count === 1 ? ' edition' : ' editions') : null]
+                               .filter(Boolean).join(' · ');
+                    var have = b.copies && b.copies.length ? '<span class="badge">Already on the shelf</span>' : '';
+                    return '<li data-i="' + i + '">' + thumbHTML(b.cover_url ? b.cover_url.replace('-L.jpg', '-S.jpg') : null) +
+                        '<span class="info"><span class="name">' + esc(b.title) + '</span>' +
+                        '<span class="meta">' + esc(meta) + '</span>' + have + '</span></li>';
+                }).join('');
+            }).catch(function (e) { if (e.message !== 'login') status(e.message, true); });
+    });
+
+    $('results').addEventListener('click', function (e) {
+        var li = e.target.closest('li');
+        if (!li) return;
+        var book = searchResults[+li.dataset.i];
+        openEditor(book);
+        // Search results are thin: fetch the work's description and subjects
+        if (book.ol_work_id && !book.description) {
+            api('/admin/api/books/work/' + book.ol_work_id).then(function (more) {
+                if (current && current.data === book) {
+                    if (more.description && !form.elements.description.value) form.elements.description.value = more.description;
+                    if (more.subjects && more.subjects.length && !form.elements.subjects.value) form.elements.subjects.value = more.subjects.join(', ');
+                }
+            }).catch(function () {});
+        }
+    });
+
+    $('manual-link').addEventListener('click', function (e) {
+        e.preventDefault();
+        status('');
+        var isbn = $('isbn').value.trim();
+        openEditor({ title: $('search-title').value.trim(), authors: $('search-author').value.trim(),
+                     isbn13: /^[\d\-\sXx]+$/.test(isbn) ? isbn : '' });
+        form.elements[form.elements.title.value ? 'authors' : 'title'].focus();
+    });
+
+    // ---- Barcode scanning (loads the scanner library the first time) ----
+
+    function loadScanner() {
+        if (window.Html5Qrcode) return Promise.resolve();
+        return new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = '/static/vendor/html5-qrcode-2.3.9.min.js';
+            s.onload = resolve;
+            s.onerror = function () { reject(new Error("Couldn't load the scanner")); };
+            document.head.appendChild(s);
+        });
+    }
+
+    function stopScanner() {
+        $('scanner').hidden = true;
+        if (scanner) {
+            var s = scanner;
+            scanner = null;
+            return s.stop().catch(function () {}).then(function () { s.clear(); });
+        }
+        return Promise.resolve();
+    }
+
+    $('scan-button').addEventListener('click', function () {
+        if (scanner) return;
+        status('Starting the camera...');
+        loadScanner().then(function () {
+            $('scanner').hidden = false;
+            scanner = new Html5Qrcode('scanner-view', {
+                formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
+                experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+                verbose: false
+            });
+            return scanner.start({ facingMode: 'environment' },
+                { fps: 10, qrbox: function (w, h) { return { width: Math.min(300, w * 0.85), height: Math.min(150, h * 0.5) }; } },
+                function (text) {
+                    if (!/^97[89]\d{10}$/.test(text)) return;   // not a book barcode
+                    stopScanner();
+                    if (navigator.vibrate) navigator.vibrate(60);
+                    $('isbn').value = text;
+                    lookup(text);
+                },
+                function () {});
+        }).then(function () {
+            status('');
+        }).catch(function (e) {
+            stopScanner();
+            var msg = String(e && (e.message || e) || '');
+            status(/permission|notallowed/i.test(msg)
+                ? 'The camera is blocked. Allow camera access for this site in your browser settings, or type the ISBN.'
+                : "Couldn't start the camera. Type the ISBN instead.", true);
+        });
+    });
+
+    $('scan-cancel').addEventListener('click', function () { stopScanner(); status(''); });
+
+    loadShelf();
+})();
+</script>
+{% endblock %}

@@ -1,6 +1,6 @@
 from flask import render_template, request, redirect, url_for, session, jsonify
 from functools import wraps
-import os, time
+import os, time, re, json
 from admin import admin_bp
 from models import db, Release, Artist, Format, Membership
 
@@ -478,3 +478,119 @@ def update_game(id):
         game.hidden = bool(data['hidden'])
     db.session.commit()
     return jsonify({'id': game.id, 'hidden': game.hidden})
+
+
+# ---- Books ----
+import books as book_lookup
+from models import Book
+
+
+@admin_bp.route('/books')
+@login_required
+def books_admin():
+    return render_template('admin/books.html',
+                           conditions=book_lookup.CONDITIONS, formats=book_lookup.FORMATS)
+
+@admin_bp.route('/api/books', methods=['GET'])
+@login_required
+def list_books():
+    rows = Book.query.order_by(Book.author_sort.is_(None), Book.author_sort, Book.title).all()
+    locations = sorted({b.location for b in rows if b.location}, key=str.lower)
+    return jsonify({'books': [book_lookup.book_dict(b) for b in rows], 'locations': locations})
+
+def _with_copies(found):
+    """Mark a lookup result with the copies we already have of it."""
+    copies = book_lookup.copies_of(found.get('isbn13'), found.get('ol_work_id'))
+    found['copies'] = [{'id': b.id, 'title': b.title, 'isbn13': b.isbn13,
+                        'same_edition': bool(found.get('isbn13')) and b.isbn13 == found['isbn13']}
+                       for b in copies]
+    return found
+
+@admin_bp.route('/api/books/lookup')
+@login_required
+def lookup_book():
+    raw = request.args.get('isbn', '')
+    isbn = book_lookup.normalize_isbn(raw)
+    if not isbn:
+        return jsonify({'error': "That isn't a valid ISBN. Check the digits, or search by title instead."}), 400
+    try:
+        found = book_lookup.lookup_isbn(isbn)
+    except book_lookup.BookError as e:
+        return jsonify({'error': str(e)}), 502
+    if not found:
+        return jsonify({'error': "Neither Open Library nor Google Books knows that ISBN. "
+                                 "Search by title, or fill it in by hand.", 'isbn13': isbn,
+                        'copies': _with_copies({'isbn13': isbn})['copies']}), 404
+    return jsonify(_with_copies(found))
+
+@admin_bp.route('/api/books/search')
+@login_required
+def search_books():
+    title = request.args.get('title', '').strip()
+    author = request.args.get('author', '').strip()
+    if not title and not author:
+        return jsonify({'error': 'Give a title, an author, or both'}), 400
+    try:
+        results = book_lookup.search(title or None, author or None)
+    except book_lookup.BookError as e:
+        return jsonify({'error': str(e)}), 502
+    return jsonify({'results': [_with_copies(r) for r in results]})
+
+@admin_bp.route('/api/books/work/<work_id>')
+@login_required
+def book_work(work_id):
+    if not re.fullmatch(r'OL\d+W', work_id):
+        return jsonify({'error': 'Not an Open Library work ID'}), 400
+    try:
+        return jsonify(book_lookup.work_details(work_id))
+    except book_lookup.BookError as e:
+        return jsonify({'error': str(e)}), 502
+
+def _book_form():
+    """The form arrives as JSON, or as multipart with the JSON in 'data' when a
+    cover photo is attached."""
+    if request.files.get('cover'):
+        data = json.loads(request.form.get('data') or '{}')
+        return data, request.files['cover'].stream
+    return request.get_json(silent=True) or {}, None
+
+@admin_bp.route('/api/books', methods=['POST'])
+@login_required
+def add_book():
+    data, upload = _book_form()
+    try:
+        book, cover_failed = book_lookup.save_book(data, cover_upload=upload)
+    except book_lookup.BookError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'book': book_lookup.book_dict(book), 'cover_failed': cover_failed})
+
+@admin_bp.route('/api/books/<int:id>', methods=['PUT', 'POST'])
+@login_required
+def update_book(id):
+    book = db.get_or_404(Book, id)
+    data, upload = _book_form()
+    try:
+        book, cover_failed = book_lookup.save_book(data, book=book, cover_upload=upload)
+    except book_lookup.BookError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'book': book_lookup.book_dict(book), 'cover_failed': cover_failed})
+
+@admin_bp.route('/api/books/<int:id>', methods=['DELETE'])
+@login_required
+def delete_book(id):
+    book = db.get_or_404(Book, id)
+    db.session.delete(book)
+    db.session.commit()
+    return jsonify({'deleted': id})
+
+@admin_bp.route('/books/<int:id>/thumb.jpg')
+@login_required
+def book_thumb(id):
+    book = db.get_or_404(Book, id)
+    if not book.cover_thumb:
+        return '', 404
+    response = Response(book.cover_thumb, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+    return response
