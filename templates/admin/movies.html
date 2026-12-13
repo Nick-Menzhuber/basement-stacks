@@ -1,0 +1,573 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Movies &amp; TV <span id="count" class="count"></span></h2>
+
+<section class="panel">
+    <form id="find-form" class="row" autocomplete="off">
+        <input type="text" id="find" placeholder="Barcode, or a movie or show's title" aria-label="Barcode or title">
+        <button type="submit">Look up</button>
+        <button type="button" id="scan-button" class="secondary" title="Scan the barcode on the case">Scan</button>
+    </form>
+    <div id="scanner" hidden>
+        <div id="scanner-view"></div>
+        <p class="hint">Point the camera at the barcode on the back of the case.</p>
+        <button type="button" id="scan-cancel" class="secondary">Stop scanning</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="known" class="notice" hidden></div>
+</section>
+
+<section id="editor" class="panel" hidden>
+    <p id="product" class="hint" hidden></p>
+    <div class="fields">
+        <label class="wide">Name on the spine <input id="f-name" placeholder="Leave blank to use the title"></label>
+        <label>Format
+            <select id="f-format">
+                <option value=""></option>
+                {% for f in formats %}<option>{{ f }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>Barcode <input id="f-upc" inputmode="numeric"></label>
+        <label>Where it lives <input id="f-location" list="locations" placeholder="e.g. TV cabinet"></label>
+        <label>Notes <input id="f-notes" placeholder="e.g. Steelbook, signed"></label>
+    </div>
+
+    <h3>What's on it</h3>
+    <ul id="contents"></ul>
+    <p id="contents-empty" class="hint">Nothing yet. Pick a movie or show below.</p>
+
+    <div id="suggest"></div>
+
+    <form id="title-search" class="row" autocomplete="off">
+        <input type="text" id="title-q" placeholder="Add a movie or show by title" aria-label="Add a movie or show">
+        <select id="title-kind" aria-label="Kind">
+            <option value="">Both</option>
+            <option value="movie">Movies</option>
+            <option value="tv">TV</option>
+        </select>
+        <button type="submit" class="secondary">Search</button>
+    </form>
+    <ul id="results"></ul>
+
+    <div class="actions">
+        <button type="button" id="save-button">Add to the shelf</button>
+        <button type="button" id="cancel-button" class="secondary">Cancel</button>
+        <button type="button" id="delete-button" class="danger" hidden>Delete</button>
+    </div>
+</section>
+<datalist id="locations"></datalist>
+
+<section>
+    <div class="search-bar">
+        <input type="text" id="filter" placeholder="Filter by name or title..." autocomplete="off">
+    </div>
+    <ul id="items"></ul>
+    <p id="empty" class="hint" hidden>Nothing on the shelf yet. Scan a case or look up a title above.</p>
+</section>
+
+<style>
+    [hidden] { display: none !important; }
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+    .row { display: flex; gap: 0.5rem; }
+    .row input { flex: 1 1 0; min-width: 0; }
+    input, select, textarea {
+        padding: 0.55rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit; width: 100%;
+    }
+    .row input, .row select { width: auto; }
+    button {
+        padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem; white-space: nowrap;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.danger { background: #7c3a3a; margin-left: auto; }
+    button.link { background: none; color: #999; padding: 0.2rem 0; text-decoration: underline; font-size: 0.85rem; }
+    button.small { padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.5rem 0 0; }
+    #status { margin: 0.75rem 0 0; color: #bbb; font-size: 0.9rem; }
+    #status:empty { display: none; }
+    #status.error { color: #e08a7a; }
+    .notice { background: #2b2614; border: 1px solid #5a4c1f; color: #e8d49a; border-radius: 6px; padding: 0.6rem 0.8rem; margin-top: 0.8rem; font-size: 0.9rem; }
+    .notice button.link { color: #e8d49a; font-size: 0.9rem; }
+    #product { margin: 0 0 0.8rem; color: #aaa; }
+
+    #scanner { margin-top: 0.9rem; }
+    #scanner-view { width: 100%; max-width: 420px; border-radius: 6px; overflow: hidden; background: #000; }
+    #scanner-view video { display: block; width: 100% !important; }
+
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; }
+    .fields label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: #999; }
+    .fields .wide { grid-column: 1 / -1; }
+    #editor h3 { margin: 1.2rem 0 0.4rem; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.9rem; }
+
+    ul.list { list-style: none; padding: 0; margin: 0; }
+    #contents, #results, #items, .parts { list-style: none; padding: 0; margin: 0; }
+    .entry { display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 0.25rem; border-top: 1px solid #262626; }
+    #contents .entry:first-child { border-top: none; }
+    #results .entry, #items .entry { cursor: pointer; }
+    #results .entry:hover, #items .entry:hover { background: #202020; }
+    .poster {
+        width: 40px; height: 60px; flex: 0 0 auto; background: #262626; border-radius: 2px; overflow: hidden;
+    }
+    .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 0.15rem; }
+    .info .name { font-size: 0.95rem; }
+    .info .meta { font-size: 0.78rem; color: #888; }
+    .info .also { font-size: 0.78rem; color: #d8b45a; }
+    .kind { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: #8ab; border: 1px solid #3a4a4f; border-radius: 3px; padding: 0 0.3rem; margin-left: 0.4rem; vertical-align: 1px; }
+    .remove { background: none; color: #777; font-size: 1.3rem; padding: 0.2rem 0.5rem; }
+    .remove:hover { color: #e08a7a; }
+    .seasons { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem; align-items: center; }
+    .seasons .s {
+        background: none; border: 1px solid #444; color: #aaa; border-radius: 4px; padding: 0.15rem 0.45rem; font-size: 0.78rem;
+    }
+    .seasons .s.on { background: #4a7c59; border-color: #4a7c59; color: #fff; }
+    .seasons .whole { font-size: 0.78rem; color: #888; margin-left: 0.3rem; }
+    .hidden-title .name { color: #777; text-decoration: line-through; }
+
+    #suggest .box { background: #1f2420; border: 1px solid #344236; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.8rem 0; }
+    #suggest .box-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.88rem; color: #bcd; }
+    .parts .entry { padding: 0.35rem 0; border-top: none; }
+    .parts .poster { width: 30px; height: 45px; }
+    .owned-tag { font-size: 0.75rem; color: #9fc6a8; }
+    #title-search { margin-top: 0.9rem; }
+    #title-kind { flex: 0 0 auto; }
+    #results { margin-top: 0.4rem; }
+    .actions { display: flex; gap: 0.5rem; margin-top: 1.1rem; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        .fields { grid-template-columns: 1fr; }
+        #title-search { flex-wrap: wrap; }
+        #title-search input { flex: 1 1 100%; }
+    }
+</style>
+
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var items = [];
+    var editing = null;      // item id, or null for a new one
+    var contents = [];       // [{tmdb_type, tmdb_id, name, year, poster, season_count, seasons: [n], also, hidden, id}]
+    var searchResults = [];
+    var scanner = null;
+    var shownCollections = {};
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function status(text, isError) { $('status').textContent = text || ''; $('status').className = isError ? 'error' : ''; }
+    function api(url, options) {
+        return fetch(url, options).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/movies'; throw new Error('login'); }
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) throw new Error(body.error || 'Something went wrong');
+                return body;
+            });
+        });
+    }
+    function json(method, body) {
+        return { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    }
+    function posterHTML(url) {
+        return '<span class="poster">' + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy">' : '') + '</span>';
+    }
+    function kindTag(kind) { return kind === 'tv' ? '<span class="kind">TV</span>' : ''; }
+    function sameTitle(a, b) { return a.tmdb_type === b.tmdb_type && +a.tmdb_id === +b.tmdb_id; }
+    function inContents(t) { return contents.some(function (c) { return sameTitle(c, t); }); }
+
+    // ---- The list of items ----
+
+    function load() {
+        return api('/admin/api/movies/items').then(function (body) {
+            items = body.items;
+            $('locations').innerHTML = body.locations.map(function (l) { return '<option value="' + esc(l) + '">'; }).join('');
+            renderItems();
+        });
+    }
+
+    function seasonsLabel(c) { return c.tmdb_type === 'tv' ? (c.seasons_text || 'Whole show') : null; }
+
+    function renderItems() {
+        var q = $('filter').value.trim().toLowerCase();
+        var titleCount = {};
+        items.forEach(function (i) { i.contents.forEach(function (c) { titleCount[c.tmdb_type + c.tmdb_id] = 1; }); });
+        var n = Object.keys(titleCount).length;
+        $('count').textContent = items.length ? n + (n === 1 ? ' title' : ' titles') + ' on ' + items.length + (items.length === 1 ? ' item' : ' items') : '';
+        $('empty').hidden = items.length > 0;
+        $('items').innerHTML = items.filter(function (i) {
+            var text = (i.name + ' ' + i.contents.map(function (c) { return c.name; }).join(' ')).toLowerCase();
+            return !q || text.indexOf(q) !== -1;
+        }).map(function (i) {
+            var what = i.contents.length === 1
+                ? [i.contents[0].year, seasonsLabel(i.contents[0])].filter(Boolean).join(' · ')
+                : i.contents.length + ' titles: ' + i.contents.map(function (c) { return c.name; }).join(', ');
+            var meta = [i.format, what, i.location].filter(Boolean).join(' · ');
+            return '<li class="entry" data-id="' + i.id + '">' + posterHTML(i.contents[0] && i.contents[0].poster) +
+                '<span class="info"><span class="name">' + esc(i.name) + '</span><span class="meta">' + esc(meta) + '</span></span></li>';
+        }).join('');
+    }
+
+    $('filter').addEventListener('input', renderItems);
+    $('items').addEventListener('click', function (e) {
+        var li = e.target.closest('.entry');
+        if (li) openItem(+li.dataset.id);
+    });
+
+    function openItem(id) {
+        var item = items.filter(function (i) { return i.id === id; })[0];
+        if (!item) return;
+        openEditor({
+            id: item.id, name: item.name, format: item.format, upc: item.upc, location: item.location, notes: item.notes,
+            contents: item.contents.map(function (c) {
+                return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, name: c.name, year: c.year, poster: c.poster,
+                         season_count: c.season_count, id: c.id, hidden: c.hidden,
+                         seasons: (c.seasons || '').split(',').filter(Boolean).map(Number) };
+            })
+        });
+    }
+
+    // ---- Editor ----
+
+    function openEditor(data) {
+        editing = data.id || null;
+        contents = data.contents || [];
+        shownCollections = {};
+        $('f-name').value = data.name || '';
+        $('f-format').value = data.format || '';
+        $('f-upc').value = data.upc || '';
+        $('f-location').value = data.location || '';
+        $('f-notes').value = data.notes || '';
+        $('product').hidden = !data.product;
+        $('product').textContent = data.product ? 'The barcode says: “' + data.product + '”' : '';
+        $('suggest').innerHTML = '';
+        $('results').innerHTML = '';
+        $('title-q').value = '';
+        $('save-button').textContent = editing ? 'Save changes' : 'Add to the shelf';
+        $('delete-button').hidden = !editing;
+        $('editor').hidden = false;
+        renderContents();
+        contents.forEach(function (c) { if (c.tmdb_type === 'movie') offerCollectionFor(c); });
+        $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function closeEditor() {
+        $('editor').hidden = true;
+        editing = null;
+        contents = [];
+    }
+
+    function renderContents() {
+        $('contents-empty').hidden = contents.length > 0;
+        $('contents').innerHTML = contents.map(function (c, i) {
+            var seasons = '';
+            if (c.tmdb_type === 'tv' && c.season_count) {
+                var buttons = '';
+                for (var s = 1; s <= c.season_count; s++) {
+                    buttons += '<button type="button" class="s' + (c.seasons.indexOf(s) !== -1 ? ' on' : '') + '" data-s="' + s + '">S' + s + '</button>';
+                }
+                seasons = '<span class="seasons" data-i="' + i + '">' + buttons +
+                    '<span class="whole">' + (c.seasons.length ? '' : 'None ticked: the whole show') + '</span></span>';
+            }
+            var also = c.also && c.also.length ? '<span class="also">Already on the shelf: ' +
+                esc(c.also.map(function (a) { return a.name + (a.format ? ' (' + a.format + ')' : ''); }).join(', ')) + '</span>' : '';
+            var hide = c.id ? '<button type="button" class="link hide" data-i="' + i + '">' + (c.hidden ? 'Show on the shelf' : 'Hide from the shelf and TV') + '</button>' : '';
+            return '<li class="entry' + (c.hidden ? ' hidden-title' : '') + '">' + posterHTML(c.poster) +
+                '<span class="info"><span class="name">' + esc(c.name) + kindTag(c.tmdb_type) + '</span>' +
+                '<span class="meta">' + esc(c.year || '') + '</span>' + also + seasons + hide + '</span>' +
+                '<button type="button" class="remove" data-i="' + i + '" title="Take it off this item" aria-label="Remove">×</button></li>';
+        }).join('');
+    }
+
+    $('contents').addEventListener('click', function (e) {
+        var t = e.target;
+        if (t.classList.contains('remove')) {
+            contents.splice(+t.dataset.i, 1);
+            renderContents();
+            refreshSuggestions();
+        } else if (t.classList.contains('s')) {
+            var c = contents[+t.closest('.seasons').dataset.i], s = +t.dataset.s;
+            var at = c.seasons.indexOf(s);
+            if (at === -1) c.seasons.push(s); else c.seasons.splice(at, 1);
+            c.seasons.sort(function (a, b) { return a - b; });
+            renderContents();
+        } else if (t.classList.contains('hide')) {
+            var entry = contents[+t.dataset.i];
+            api('/admin/api/movies/titles/' + entry.id, json('PATCH', { hidden: !entry.hidden })).then(function (r) {
+                entry.hidden = r.hidden;
+                renderContents();
+                load();
+            }).catch(function (err) { alert(err.message); });
+        }
+    });
+
+    // Add a title; look up its details for seasons, its collection, and other copies
+    function addTitle(t, opts) {
+        opts = opts || {};
+        if (inContents(t)) return;
+        var entry = { tmdb_type: t.tmdb_type, tmdb_id: t.tmdb_id, name: t.name, year: t.year, poster: t.poster,
+                      season_count: null, seasons: opts.season ? [opts.season] : [], also: [] };
+        contents.push(entry);
+        renderContents();
+        api('/admin/api/movies/details/' + t.tmdb_type + '/' + t.tmdb_id).then(function (d) {
+            entry.season_count = d.season_count;
+            entry.also = d.copies.filter(function (c) { return c.item_id !== editing; });
+            entry.collection_id = d.collection_id;
+            entry.collection_name = d.collection_name;
+            renderContents();
+            if (entry.tmdb_type === 'movie') offerCollectionFor(entry);
+        }).catch(function () {});
+    }
+
+    // ---- Collections: offer the rest of a franchise ----
+
+    function offerCollection(collectionId, intro) {
+        if (shownCollections[collectionId]) return refreshSuggestions();
+        shownCollections[collectionId] = { loading: true };
+        api('/admin/api/movies/collection/' + collectionId).then(function (col) {
+            col.intro = intro;
+            shownCollections[collectionId] = col;
+            refreshSuggestions();
+        }).catch(function () { delete shownCollections[collectionId]; });
+    }
+
+    function offerCollectionFor(entry) {
+        if (entry.collection_id) offerCollection(entry.collection_id, 'More from the ' + entry.collection_name);
+        else if (entry.collection_id === undefined) {
+            api('/admin/api/movies/details/movie/' + entry.tmdb_id).then(function (d) {
+                entry.collection_id = d.collection_id;
+                entry.collection_name = d.collection_name;
+                if (d.collection_id) offerCollection(d.collection_id, 'More from the ' + d.collection_name);
+            }).catch(function () {});
+        }
+    }
+
+    function refreshSuggestions() {
+        var html = '';
+        Object.keys(shownCollections).forEach(function (id) {
+            var col = shownCollections[id];
+            if (!col.parts) return;
+            var missing = col.parts.filter(function (p) { return !inContents(p); });
+            if (!missing.length) return;
+            html += '<div class="box"><div class="box-head"><span>' + esc(col.intro || col.name) + '</span>' +
+                (missing.length > 1 ? '<button type="button" class="secondary small" data-addall="' + id + '">Add all ' + missing.length + '</button>' : '') +
+                '</div><ul class="parts">' + missing.map(function (p) {
+                    return '<li class="entry">' + posterHTML(p.poster) + '<span class="info"><span class="name">' + esc(p.name) + '</span>' +
+                        '<span class="meta">' + esc(p.year || '') + (p.owned ? ' · <span class="owned-tag">already on the shelf</span>' : '') + '</span></span>' +
+                        '<button type="button" class="secondary small" data-col="' + id + '" data-tmdb="' + p.tmdb_id + '">Add</button></li>';
+                }).join('') + '</ul></div>';
+        });
+        $('suggest').innerHTML = html;
+    }
+
+    $('suggest').addEventListener('click', function (e) {
+        var t = e.target;
+        if (t.dataset.addall) {
+            shownCollections[t.dataset.addall].parts.forEach(function (p) { addTitle(p); });
+            refreshSuggestions();
+        } else if (t.dataset.tmdb) {
+            var part = shownCollections[t.dataset.col].parts.filter(function (p) { return p.tmdb_id === +t.dataset.tmdb; })[0];
+            if (part) addTitle(part);
+            refreshSuggestions();
+        }
+    });
+
+    // ---- Searching for titles to add ----
+
+    function showResults(results, collections) {
+        searchResults = results;
+        var html = (collections || []).map(function (c) {
+            return '<li class="entry" data-collection="' + c.id + '">' + posterHTML(c.poster) +
+                '<span class="info"><span class="name">' + esc(c.name) + '</span><span class="meta">A set: pick which films are in it</span></span></li>';
+        }).join('');
+        html += results.map(function (r, i) {
+            var have = inContents(r) ? ' · on this item' : '';
+            return '<li class="entry" data-i="' + i + '">' + posterHTML(r.poster) +
+                '<span class="info"><span class="name">' + esc(r.name) + kindTag(r.tmdb_type) + '</span>' +
+                '<span class="meta">' + esc((r.year || '') + have) + '</span></span></li>';
+        }).join('');
+        $('results').innerHTML = html;
+    }
+
+    $('results').addEventListener('click', function (e) {
+        var li = e.target.closest('.entry');
+        if (!li) return;
+        if (li.dataset.collection) {
+            offerCollection(li.dataset.collection, null);
+            li.remove();
+            return;
+        }
+        addTitle(searchResults[+li.dataset.i]);
+        $('results').innerHTML = '';
+        $('title-q').value = '';
+    });
+
+    $('title-search').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var q = $('title-q').value.trim();
+        if (!q) return;
+        $('results').innerHTML = '<li class="hint">Searching...</li>';
+        api('/admin/api/movies/search?q=' + encodeURIComponent(q) + '&kind=' + $('title-kind').value).then(function (body) {
+            showResults(body.results);
+            if (!body.results.length) $('results').innerHTML = '<li class="hint">Nothing found. Try fewer words, or add the year.</li>';
+        }).catch(function (err) { $('results').innerHTML = '<li class="hint">' + esc(err.message) + '</li>'; });
+    });
+
+    // ---- Barcode or title ----
+
+    function isBarcode(text) { return /^[\d\s-]{11,16}$/.test(text); }
+
+    function normalizeName(s) { return (s || '').toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/[^a-z0-9]+/g, ''); }
+
+    function find(text) {
+        text = text.trim();
+        if (!text) return;
+        $('known').hidden = true;
+        closeEditor();
+        if (isBarcode(text)) {
+            status('Looking up the barcode...');
+            api('/admin/api/movies/scan?upc=' + encodeURIComponent(text)).then(function (r) {
+                if (r.known.length) {
+                    status('');
+                    $('known').hidden = false;
+                    $('known').innerHTML = 'Already on the shelf: ' + r.known.map(function (k) {
+                        return '<button type="button" class="link" data-open="' + k.id + '">' + esc(k.name) + (k.format ? ' (' + esc(k.format) + ')' : '') + '</button>';
+                    }).join(', ') + '. <button type="button" class="link" data-another="' + esc(r.upc) + '">Add another copy</button>';
+                    return;
+                }
+                var read = r.read || {};
+                openEditor({ upc: r.upc, product: r.product, name: r.name || '', format: read.format || '' });
+                if (r.error) { status(r.error, true); $('title-q').focus(); return; }
+                status('');
+                $('title-q').value = read.query || '';
+                showResults(r.results, r.collections);
+                // One movie that plainly matches: add it, so the common case is scan, then save
+                var top = r.results[0];
+                if (!read.bundle && top && normalizeName(top.name) === normalizeName(read.query)) {
+                    addTitle(top, { season: read.season });
+                    $('results').innerHTML = '';
+                } else if (read.season && top && top.tmdb_type === 'tv') {
+                    addTitle(top, { season: read.season });
+                    $('results').innerHTML = '';
+                }
+                if (read.bundle && r.collections.length) offerCollection(r.collections[0].id, 'Is this the ' + r.collections[0].name + '?');
+            }).catch(function (err) { if (err.message !== 'login') status(err.message, true); });
+        } else {
+            status('');
+            openEditor({});
+            $('title-q').value = text;
+            $('title-search').requestSubmit();
+        }
+    }
+
+    $('find-form').addEventListener('submit', function (e) { e.preventDefault(); find($('find').value); });
+
+    $('known').addEventListener('click', function (e) {
+        if (e.target.dataset.open) { $('known').hidden = true; openItem(+e.target.dataset.open); }
+        if (e.target.dataset.another) {
+            var known = items.filter(function (i) { return i.upc === e.target.dataset.another; })[0];
+            $('known').hidden = true;
+            if (known) {
+                openItem(known.id);
+                editing = null;           // a copy: same contents, new item
+                contents.forEach(function (c) { delete c.id; });
+                $('save-button').textContent = 'Add to the shelf';
+                $('delete-button').hidden = true;
+                renderContents();
+            }
+        }
+    });
+
+    // ---- Save / delete ----
+
+    $('save-button').addEventListener('click', function () {
+        var body = {
+            name: $('f-name').value, format: $('f-format').value, upc: $('f-upc').value,
+            location: $('f-location').value, notes: $('f-notes').value,
+            contents: contents.map(function (c) { return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, seasons: c.seasons }; })
+        };
+        var wasEditing = editing;
+        $('save-button').disabled = true;
+        api(editing ? '/admin/api/movies/items/' + editing : '/admin/api/movies/items', json(editing ? 'PUT' : 'POST', body))
+            .then(function (r) {
+                status((wasEditing ? 'Saved ' : 'Added ') + '“' + r.item.name + '”.');
+                closeEditor();
+                $('find').value = '';
+                load();
+                if (!wasEditing) $('find').focus();
+            })
+            .catch(function (err) { if (err.message !== 'login') alert(err.message); })
+            .then(function () { $('save-button').disabled = false; });
+    });
+
+    $('cancel-button').addEventListener('click', function () { closeEditor(); status(''); });
+
+    $('delete-button').addEventListener('click', function () {
+        var item = items.filter(function (i) { return i.id === editing; })[0];
+        if (!item || !confirm('Delete “' + item.name + '” from the shelf?')) return;
+        api('/admin/api/movies/items/' + item.id, { method: 'DELETE' }).then(function () {
+            status('Deleted “' + item.name + '”.');
+            closeEditor();
+            load();
+        }).catch(function (err) { alert(err.message); });
+    });
+
+    // ---- Barcode scanning ----
+
+    function loadScanner() {
+        if (window.Html5Qrcode) return Promise.resolve();
+        return new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = '/static/vendor/html5-qrcode-2.3.9.min.js';
+            s.onload = resolve;
+            s.onerror = function () { reject(new Error("Couldn't load the scanner")); };
+            document.head.appendChild(s);
+        });
+    }
+
+    function stopScanner() {
+        $('scanner').hidden = true;
+        if (!scanner) return Promise.resolve();
+        var s = scanner;
+        scanner = null;
+        return s.stop().catch(function () {}).then(function () { s.clear(); });
+    }
+
+    $('scan-button').addEventListener('click', function () {
+        if (scanner) return;
+        status('Starting the camera...');
+        loadScanner().then(function () {
+            $('scanner').hidden = false;
+            scanner = new Html5Qrcode('scanner-view', {
+                formatsToSupport: [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.UPC_E],
+                experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+                verbose: false
+            });
+            return scanner.start({ facingMode: 'environment' },
+                { fps: 10, qrbox: function (w, h) { return { width: Math.min(300, w * 0.85), height: Math.min(150, h * 0.5) }; } },
+                function (text) {
+                    stopScanner();
+                    if (navigator.vibrate) navigator.vibrate(60);
+                    $('find').value = text;
+                    find(text);
+                },
+                function () {});
+        }).then(function () { if (scanner) status(''); }).catch(function (e) {
+            stopScanner();
+            var msg = String(e && (e.message || e) || '');
+            status(/permission|notallowed/i.test(msg)
+                ? 'The camera is blocked. Allow camera access for this site in your browser settings, or type the barcode.'
+                : "Couldn't start the camera. Type the barcode or the title instead.", true);
+        });
+    });
+    $('scan-cancel').addEventListener('click', function () { stopScanner(); status(''); });
+
+    load();
+})();
+</script>
+{% endblock %}

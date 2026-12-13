@@ -596,3 +596,121 @@ def book_thumb(id):
     response = Response(book.cover_thumb, mimetype='image/jpeg')
     response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
     return response
+
+
+# ---- Movies & TV ----
+import movies as movie_lookup
+from models import Title, VideoItem
+
+
+@admin_bp.route('/movies')
+@login_required
+def movies_admin():
+    return render_template('admin/movies.html', formats=movie_lookup.FORMATS)
+
+def _movie_error(e, status=502):
+    db.session.rollback()
+    return jsonify({'error': str(e)}), status
+
+@admin_bp.route('/api/movies/items')
+@login_required
+def list_video_items():
+    items = (VideoItem.query.options(db.selectinload(VideoItem.contents))
+             .order_by(db.func.lower(VideoItem.name)).all())
+    locations = sorted({i.location for i in items if i.location}, key=str.lower)
+    return jsonify({'items': [movie_lookup.item_dict(i) for i in items], 'locations': locations})
+
+@admin_bp.route('/api/movies/search')
+@login_required
+def search_titles():
+    kind = request.args.get('kind') if request.args.get('kind') in ('movie', 'tv') else None
+    try:
+        return jsonify({'results': movie_lookup.search(request.args.get('q', ''), kind)})
+    except movie_lookup.MovieError as e:
+        return _movie_error(e)
+
+@admin_bp.route('/api/movies/scan')
+@login_required
+def scan_video():
+    upc = movie_lookup.normalize_upc(request.args.get('upc', ''))
+    if not upc:
+        return jsonify({'error': "That barcode doesn't check out. Try again, or search by title."}), 400
+    try:
+        return jsonify(movie_lookup.scan(upc))
+    except movie_lookup.MovieError as e:
+        return _movie_error(e)
+
+def _owned_ids(kind):
+    return {t.tmdb_id for t in Title.query.filter(Title.tmdb_type == kind, Title.copies.any()).all()}
+
+@admin_bp.route('/api/movies/collection/<int:collection_id>')
+@login_required
+def movie_collection(collection_id):
+    try:
+        found = movie_lookup.collection(collection_id)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e)
+    if not found:
+        return jsonify({'error': 'TMDB has no collection with that ID'}), 404
+    owned = _owned_ids('movie')
+    for part in found['parts']:
+        part['owned'] = part['tmdb_id'] in owned
+    return jsonify(found)
+
+@admin_bp.route('/api/movies/details/<kind>/<int:tmdb_id>')
+@login_required
+def title_details(kind, tmdb_id):
+    """What the editor needs when a title is picked: a movie's collection, so the
+    other films can be offered; a show's season count, for the season boxes."""
+    if kind not in ('movie', 'tv'):
+        return jsonify({'error': 'Unknown title type'}), 400
+    existing = Title.query.filter_by(tmdb_type=kind, tmdb_id=tmdb_id).first()
+    try:
+        details = movie_lookup.fetch_details(kind, tmdb_id)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e)
+    copies = []
+    if existing:
+        copies = [{'item_id': c.item.id, 'name': c.item.name, 'format': c.item.format,
+                   'seasons_text': movie_lookup.seasons_text(c.seasons)} for c in existing.copies]
+    return jsonify({'name': details['name'], 'year': details['year'],
+                    'season_count': details['season_count'],
+                    'collection_id': details['collection_id'],
+                    'collection_name': details['collection_name'],
+                    'copies': copies})
+
+@admin_bp.route('/api/movies/items', methods=['POST'])
+@login_required
+def add_video_item():
+    try:
+        item = movie_lookup.save_item(request.get_json(silent=True) or {})
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify({'item': movie_lookup.item_dict(item)})
+
+@admin_bp.route('/api/movies/items/<int:id>', methods=['PUT'])
+@login_required
+def update_video_item(id):
+    item = db.get_or_404(VideoItem, id)
+    try:
+        item = movie_lookup.save_item(request.get_json(silent=True) or {}, item=item)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify({'item': movie_lookup.item_dict(item)})
+
+@admin_bp.route('/api/movies/items/<int:id>', methods=['DELETE'])
+@login_required
+def delete_video_item(id):
+    movie_lookup.delete_item(db.get_or_404(VideoItem, id))
+    return jsonify({'deleted': id})
+
+@admin_bp.route('/api/movies/titles/<int:id>', methods=['PATCH'])
+@login_required
+def update_title(id):
+    """Hide a title from the shelf page and the TV (the kids' stuff)."""
+    title = db.get_or_404(Title, id)
+    data = request.get_json(silent=True) or {}
+    if 'hidden' in data:
+        title.hidden = bool(data['hidden'])
+    db.session.commit()
+    return jsonify({'id': title.id, 'hidden': title.hidden})

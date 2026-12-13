@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="icon" href="{{ url_for('static', filename='vinyl-record.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='vinyl-record.png') }}">
+    <title>The Movie Shelf – The Basement Stacks</title>
+</head>
+<body class="games-page movies-page">
+    {% include "_menu.html" %}
+
+    <div id="header">
+        <h1>The Movie Shelf</h1>
+        <p id="collection-count"><span id="title-count"></span></p>
+    </div>
+
+    <div id="controls">
+        <div id="search-row">
+            <div id="search-wrapper">
+                <input type="text" id="search-bar" placeholder="Search movies and shows..." autocomplete="off">
+                <span id="search-icon">🔍</span>
+            </div>
+            <button id="pick-one">Pick one for us</button>
+        </div>
+
+        <div class="game-filters">
+            <div class="filter-group" data-filter="kind">
+                <span class="filter-label">Show</span>
+                <button class="scope-pill active" data-value="">Everything</button>
+                <button class="scope-pill" data-value="movie">Movies</button>
+                <button class="scope-pill" data-value="tv">TV</button>
+            </div>
+            <div class="filter-group" data-filter="format">
+                <span class="filter-label">Format</span>
+                <button class="scope-pill active" data-value="">Any</button>
+                {% for f in formats %}<button class="scope-pill" data-value="{{ f }}">{{ f }}</button>
+                {% endfor %}
+            </div>
+            <div class="filter-group" data-filter="sort">
+                <span class="filter-label">Sort</span>
+                <button class="scope-pill active" data-value="name">A–Z</button>
+                <button class="scope-pill" data-value="newest">Newest</button>
+                <button class="scope-pill" data-value="oldest">Oldest</button>
+                <button class="scope-pill" data-value="added">Recently added</button>
+                <button class="scope-pill" data-value="shuffle">Shuffled</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="collection game-grid movie-grid" id="titles"></div>
+    <p id="no-games" hidden>Nothing matches. Loosen a filter?</p>
+
+    <p class="bgg-credit tmdb-credit">
+        <span>Movie and TV data and images from <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
+        This site uses the TMDB API but is not endorsed or certified by TMDB.</span>
+    </p>
+
+    <script>
+        var TITLES = {{ titles | tojson }};
+        var state = { kind: '', format: '', sort: 'name', q: '' };
+        TITLES.forEach(function (t) { t.shuffle = Math.random(); });
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+            });
+        }
+
+        function matches(t) {
+            if (state.q) {
+                var hay = (t.name + ' ' + (t.people || '') + ' ' + (t.collection || '')).toLowerCase();
+                if (hay.indexOf(state.q) === -1) return false;
+            }
+            if (state.kind && t.kind !== state.kind) return false;
+            if (state.format && t.formats.indexOf(state.format) === -1) return false;
+            return true;
+        }
+
+        var SORTS = {
+            name: function (a, b) { return a.sort.localeCompare(b.sort) || (a.year || 0) - (b.year || 0); },
+            newest: function (a, b) { return (b.year || 0) - (a.year || 0) || a.sort.localeCompare(b.sort); },
+            oldest: function (a, b) { return (a.year || 9999) - (b.year || 9999) || a.sort.localeCompare(b.sort); },
+            added: function (a, b) { return (b.added || '').localeCompare(a.added || ''); },
+            shuffle: function (a, b) { return a.shuffle - b.shuffle; }
+        };
+
+        function card(t) {
+            var chips = t.formats.map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
+            var meta = [t.years, t.kind === 'tv' ? (t.seasons || 'TV') : null].filter(Boolean).map(esc).join(' · ');
+            return '<a class="game-card movie-card" id="title-' + t.id + '" href="' + esc(t.url) + '" target="_blank" rel="noopener">' +
+                '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') + '</div>' +
+                '<h2>' + esc(t.name) + '</h2>' +
+                (meta ? '<p>' + meta + '</p>' : '') +
+                '<div class="game-chips">' + chips + '</div></a>';
+        }
+
+        var shown = [];
+        function count(n) {
+            var movies = TITLES.filter(function (t) { return t.kind === 'movie'; }).length;
+            var shows = TITLES.length - movies;
+            var all = [movies ? movies + (movies === 1 ? ' movie' : ' movies') : '', shows ? shows + (shows === 1 ? ' show' : ' shows') : ''].filter(Boolean).join(' · ');
+            return n === TITLES.length ? all : n + ' of ' + TITLES.length;
+        }
+        function render() {
+            shown = TITLES.filter(matches).sort(SORTS[state.sort]);
+            document.getElementById('titles').innerHTML = shown.map(card).join('');
+            document.getElementById('no-games').hidden = shown.length > 0;
+            document.getElementById('title-count').textContent = TITLES.length ? count(shown.length) : 'Nothing on the shelf yet';
+        }
+
+        document.querySelectorAll('.filter-group').forEach(function (group) {
+            group.addEventListener('click', function (e) {
+                var pill = e.target.closest('.scope-pill');
+                if (!pill) return;
+                group.querySelectorAll('.scope-pill').forEach(function (p) { p.classList.remove('active'); });
+                pill.classList.add('active');
+                state[group.dataset.filter] = pill.dataset.value;
+                render();
+            });
+        });
+
+        document.getElementById('search-bar').addEventListener('input', function () {
+            state.q = this.value.trim().toLowerCase();
+            render();
+        });
+
+        // Movie night and nobody can decide
+        document.getElementById('pick-one').addEventListener('click', function () {
+            if (!shown.length) return;
+            var t = shown[Math.floor(Math.random() * shown.length)];
+            document.querySelectorAll('.game-card.picked').forEach(function (c) { c.classList.remove('picked'); });
+            var el = document.getElementById('title-' + t.id);
+            el.classList.add('picked');
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+
+        render();
+    </script>
+</body>
+</html>

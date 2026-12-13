@@ -1,0 +1,505 @@
+"""Movies and TV: look up titles on TMDB, turn disc barcodes into titles, and
+keep the shelf of physical items.
+
+The shelf is titles, not boxes. A VideoItem is the physical thing (one disc, or
+a box set) and holds one or more Titles; a Title can be on several items. So the
+Indiana Jones set shows as four films, and Raiders shows "4K · DVD" if it's in
+two items.
+
+TMDB images are served from TMDB's own image CDN, which they provide for exactly
+this, so nothing is downloaded or stored.
+"""
+import os
+import re
+import unicodedata
+from datetime import datetime, timezone
+
+import requests
+
+from models import db, Title, VideoItem, VideoItemTitle
+
+TMDB = 'https://api.themoviedb.org/3'
+IMAGES = 'https://image.tmdb.org/t/p'
+UPCITEMDB = 'https://api.upcitemdb.com/prod/trial/lookup'
+TIMEOUT = 12
+REGION = 'US'
+
+FORMATS = ['4K Ultra HD', 'Blu-ray', 'DVD', 'VHS', 'Other']
+FORMAT_SHORT = {'4K Ultra HD': '4K', 'Blu-ray': 'Blu-ray', 'DVD': 'DVD', 'VHS': 'VHS', 'Other': 'Other'}
+
+
+class MovieError(ValueError):
+    pass
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def image(path, size='w342'):
+    return f'{IMAGES}/{size}{path}' if path else None
+
+
+# ---- TMDB ----
+
+def tmdb_get(path, **params):
+    token = os.environ.get('TMDB_TOKEN')
+    if not token:
+        raise MovieError('TMDB_TOKEN is not set on the server')
+    try:
+        r = requests.get(f'{TMDB}{path}', params=params or None, timeout=TIMEOUT,
+                         headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+    except requests.RequestException:
+        raise MovieError("Couldn't reach TMDB. Try again in a moment?")
+    if r.status_code == 404:
+        return None
+    if r.status_code == 429:
+        raise MovieError('TMDB says slow down. Try again in a few seconds.')
+    if not r.ok:
+        raise MovieError(f'TMDB had a problem ({r.status_code}). Try again?')
+    return r.json()
+
+
+def _year(date_text):
+    m = re.match(r'(\d{4})', date_text or '')
+    return int(m.group(1)) if m else None
+
+
+def _result(r, media_type=None):
+    """A TMDB search result -> the small dict the admin page shows."""
+    kind = media_type or r.get('media_type')
+    return {
+        'tmdb_type': kind,
+        'tmdb_id': r['id'],
+        'name': r.get('title') or r.get('name'),
+        'year': _year(r.get('release_date') or r.get('first_air_date')),
+        'poster': image(r.get('poster_path'), 'w154'),
+        'overview': (r.get('overview') or '')[:300],
+    }
+
+
+def search(query, kind=None):
+    """Movies and TV shows matching a title. kind narrows it to 'movie' or 'tv'."""
+    query = (query or '').strip()
+    if not query:
+        return []
+    year = None
+    m = re.search(r'\((\d{4})\)\s*$|\s(\d{4})$', query)   # "Dune (1984)" or "Dune 1984"
+    if m:
+        year = int(m.group(1) or m.group(2))
+        query = query[:m.start()].strip() or query
+    if kind == 'movie':
+        params = {'query': query, 'include_adult': 'false'}
+        if year:
+            params['year'] = year
+        data = tmdb_get('/search/movie', **params) or {}
+        return [_result(r, 'movie') for r in data.get('results', [])[:12]]
+    if kind == 'tv':
+        params = {'query': query, 'include_adult': 'false'}
+        if year:
+            params['first_air_date_year'] = year
+        data = tmdb_get('/search/tv', **params) or {}
+        return [_result(r, 'tv') for r in data.get('results', [])[:12]]
+    data = tmdb_get('/search/multi', query=query, include_adult='false') or {}
+    results = [_result(r) for r in data.get('results', []) if r.get('media_type') in ('movie', 'tv')]
+    if year:   # put the year's match first, without losing the rest
+        results.sort(key=lambda r: r['year'] != year)
+    return results[:12]
+
+
+def search_collections(query):
+    data = tmdb_get('/search/collection', query=query) or {}
+    return [{'id': c['id'], 'name': c['name'], 'poster': image(c.get('poster_path'), 'w154')}
+            for c in data.get('results', [])[:5]]
+
+
+def collection(collection_id):
+    """The films in a TMDB collection, oldest first."""
+    data = tmdb_get(f'/collection/{collection_id}')
+    if not data:
+        return None
+    parts = sorted(data.get('parts') or [], key=lambda p: p.get('release_date') or '9999')
+    return {'id': data['id'], 'name': data['name'],
+            'parts': [_result(p, 'movie') for p in parts if p.get('release_date')]}
+
+
+def _us_movie_certification(release_dates):
+    for country in (release_dates or {}).get('results', []):
+        if country.get('iso_3166_1') == REGION:
+            for rd in country.get('release_dates', []):
+                if rd.get('certification'):
+                    return rd['certification']
+    return None
+
+
+def _us_tv_rating(content_ratings):
+    for r in (content_ratings or {}).get('results', []):
+        if r.get('iso_3166_1') == REGION and r.get('rating'):
+            return r['rating']
+    return None
+
+
+def sort_name(name):
+    s = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode('ascii').lower()
+    s = re.sub(r'^(the|a|an)\s+', '', s.strip())
+    return re.sub(r'[^a-z0-9 ]+', '', s)[:300]
+
+
+def fetch_details(kind, tmdb_id):
+    """Full details for a title, as Title column values."""
+    if kind == 'movie':
+        d = tmdb_get(f'/movie/{tmdb_id}', append_to_response='credits,release_dates')
+        if not d:
+            raise MovieError('TMDB has no movie with that ID')
+        coll = d.get('belongs_to_collection') or {}
+        directors = [c['name'] for c in (d.get('credits') or {}).get('crew', []) if c.get('job') == 'Director']
+        return {
+            'name': d.get('title'), 'year': _year(d.get('release_date')), 'end_year': None,
+            'overview': d.get('overview') or None,
+            'poster_path': d.get('poster_path'), 'backdrop_path': d.get('backdrop_path'),
+            'runtime': d.get('runtime') or None, 'season_count': None,
+            'genres': ', '.join(g['name'] for g in d.get('genres') or [])[:300] or None,
+            'people': ', '.join(directors)[:300] or None,
+            'certification': _us_movie_certification(d.get('release_dates')),
+            'collection_id': coll.get('id'), 'collection_name': coll.get('name'),
+        }
+    if kind == 'tv':
+        d = tmdb_get(f'/tv/{tmdb_id}', append_to_response='content_ratings')
+        if not d:
+            raise MovieError('TMDB has no TV show with that ID')
+        ended = d.get('status') in ('Ended', 'Canceled')
+        return {
+            'name': d.get('name'), 'year': _year(d.get('first_air_date')),
+            'end_year': _year(d.get('last_air_date')) if ended else None,
+            'overview': d.get('overview') or None,
+            'poster_path': d.get('poster_path'), 'backdrop_path': d.get('backdrop_path'),
+            'runtime': None, 'season_count': d.get('number_of_seasons') or None,
+            'genres': ', '.join(g['name'] for g in d.get('genres') or [])[:300] or None,
+            'people': ', '.join(c['name'] for c in d.get('created_by') or [])[:300] or None,
+            'certification': _us_tv_rating(d.get('content_ratings')),
+            'collection_id': None, 'collection_name': None,
+        }
+    raise MovieError('Unknown title type')
+
+
+def get_or_create_title(kind, tmdb_id):
+    """The Title for a TMDB movie or show, fetching it from TMDB the first time."""
+    tmdb_id = int(tmdb_id)
+    title = Title.query.filter_by(tmdb_type=kind, tmdb_id=tmdb_id).first()
+    if title:
+        return title
+    details = fetch_details(kind, tmdb_id)
+    title = Title(tmdb_type=kind, tmdb_id=tmdb_id, date_added=_now(), updated_at=_now(), **details)
+    title.sort_name = sort_name(title.name)
+    db.session.add(title)
+    db.session.flush()
+    return title
+
+
+def refresh_title(title):
+    for key, value in fetch_details(title.tmdb_type, title.tmdb_id).items():
+        setattr(title, key, value)
+    title.sort_name = sort_name(title.name)
+    title.updated_at = _now()
+
+
+# ---- Barcodes ----
+
+def normalize_upc(text):
+    """Scanned or typed barcode -> 12-digit UPC-A or 13-digit EAN, or None."""
+    digits = re.sub(r'\D', '', text or '')
+    if len(digits) == 13 and digits.startswith('0'):
+        digits = digits[1:]      # EAN-13 form of a UPC-A
+    if len(digits) not in (12, 13):
+        return None
+    body, check = digits[:-1], int(digits[-1])
+    weights = (3, 1) if len(digits) == 12 else (1, 3)
+    total = sum(int(c) * weights[i % 2] for i, c in enumerate(body))
+    return digits if (10 - total % 10) % 10 == check else None
+
+
+# What a product listing says about the disc, as (pattern, format), most specific first
+FORMAT_PATTERNS = [
+    (r'4k|ultra\s*hd|\buhd\b', '4K Ultra HD'),
+    (r'blu-?\s*ray|\bbd\b', 'Blu-ray'),
+    (r'\bdvd\b', 'DVD'),
+    (r'\bvhs\b', 'VHS'),
+]
+
+# Marketing words that aren't part of the title
+NOISE = [
+    r'\[[^\]]*\]', r'\((?:[^)]*(?:blu|dvd|4k|uhd|digital|widescreen|full ?screen|edition|region|'
+    r'combo|disc|copy|steelbook|pack|anniversary|remaster|import|bilingual|sous-titr)[^)]*)\)',
+    r'4k\s*ultra\s*hd', r'ultra\s*hd', r'\buhd\b', r'\b4k\b', r'blu-?\s*ray', r'\bdvd\b', r'\bvhs\b',
+    r'\+\s*digital(\s*(code|copy|hd))?', r'\bdigital\s*(code|copy|hd)\b', r'\bdigital\b',
+    r'\b(widescreen|full\s*screen|fullscreen)\b', r'\b(special|collector\'?s|limited|deluxe|ultimate|'
+    r'extended|theatrical|director\'?s\s*cut|anniversary|remastered|definitive)(\s+edition)?\b',
+    r'\bedition\b', r'\bsteelbook\b', r'\bcombo\s*pack\b', r'\b\d+\s*-?\s*discs?\b', r'\bdisc\b',
+    r'\bregion\s*\w+\b', r'\bimport\b', r'\bwith\s+bonus\b.*$', r'\bbilingual\b',
+]
+
+BUNDLE_WORDS = re.compile(r'\b(collection|complete|trilogy|quadrilogy|saga|box\s*set|anthology|'
+                          r'double\s+feature|triple\s+feature|\d+\s*-?\s*(film|movie)s?|adventures|'
+                          r'seasons?|series)\b', re.I)
+
+
+WORD_NUMBERS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7,
+                'eight': 8, 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12}
+BUNDLE_TAIL = (r'collection|adventures|trilogy|quadrilogy|saga|box\s*set|anthology|'
+               r'complete\s+series|series|seasons?')
+
+
+def read_product_title(product):
+    """'Indiana Jones: The Complete Adventures [Blu-ray] + Digital' ->
+    {'query': 'Indiana Jones', 'format': 'Blu-ray', 'bundle': True, 'season': None}"""
+    text = product or ''
+    fmt = next((f for pattern, f in FORMAT_PATTERNS if re.search(pattern, text, re.I)), None)
+    bundle = bool(BUNDLE_WORDS.search(text))
+    season = None
+    m = re.search(r'\b(?:season|series)\s+(\d{1,2}|' + '|'.join(WORD_NUMBERS) + r')\b|\bs(\d{1,2})\b', text, re.I)
+    if m:
+        word = (m.group(1) or m.group(2)).lower()
+        season = int(word) if word.isdigit() else WORD_NUMBERS[word]
+    q = text
+    # "4-Movie Collection" is a count, not part of the title
+    q = re.sub(r'\b(\d+|two|three|four|five|six|seven|eight)\s*-?\s*(film|movie)s?\b(\s+(collection|set|pack))?',
+               ' ', q, flags=re.I)
+    q = re.sub(r'\b\d+(st|nd|rd|th)\s+anniversary\b', ' ', q, flags=re.I)
+    for pattern in NOISE:
+        q = re.sub(pattern, ' ', q, flags=re.I)
+    # "Franchise: The Something Trilogy" -> the franchise
+    m = re.match(r'(.+?)\s*(?::|\s[-–]\s)\s*(.+)$', q)
+    if m and (bundle or season) and re.search(r'\b(' + BUNDLE_TAIL + r')\b', m.group(2), re.I):
+        q = m.group(1)
+    q = re.sub(r'\b(the\s+)?complete\s+(series|seasons?.*|collection)\b.*$', ' ', q, flags=re.I)
+    q = re.sub(r'\b(season|series)\s+\w+.*$', ' ', q, flags=re.I)
+    q = re.sub(r'\b(collection|trilogy|quadrilogy|anthology|saga|box\s*set)\b', ' ', q, flags=re.I)
+    q = re.sub(r'[\[\]()+/|,]', ' ', q)
+    q = re.sub(r'\s+', ' ', q).strip(' -–:;.')
+    return {'query': q, 'format': fmt, 'bundle': bundle, 'season': season}
+
+
+def lookup_upc(upc):
+    """A barcode -> the product name a UPC database has for it, or None.
+    Raises MovieError when the database can't be asked (e.g. over its daily limit)."""
+    try:
+        r = requests.get(UPCITEMDB, params={'upc': upc}, timeout=TIMEOUT,
+                         headers={'Accept': 'application/json'})
+    except requests.RequestException:
+        raise MovieError("Couldn't reach the barcode database")
+    if r.status_code == 429:
+        raise MovieError("The barcode database's free daily limit is used up. Search by title instead.")
+    if r.status_code in (400, 404):
+        return None
+    if not r.ok:
+        raise MovieError(f'The barcode database had a problem ({r.status_code})')
+    items = (r.json() or {}).get('items') or []
+    return items[0].get('title') if items else None
+
+
+def known_upc(upc):
+    """Items already in the catalog with this barcode."""
+    return VideoItem.query.filter_by(upc=upc).order_by(VideoItem.id).all() if upc else []
+
+
+def scan(upc):
+    """Everything the admin page needs after a barcode scan."""
+    out = {'upc': upc, 'known': [item_dict(i) for i in known_upc(upc)],
+           'product': None, 'read': None, 'results': [], 'collections': [], 'error': None}
+    if out['known']:
+        return out
+    try:
+        out['product'] = lookup_upc(upc)
+    except MovieError as e:
+        out['error'] = str(e)
+        return out
+    if not out['product']:
+        out['error'] = "The barcode database doesn't know that one. Search by title instead."
+        return out
+    read = read_product_title(out['product'])
+    out['read'] = read
+    # What to call the item: the listing, minus the store's format and bonus bits
+    name = re.sub(r'\[[^\]]*\]|\((?:[^)]*(?:blu|dvd|4k|uhd|digital|combo|widescreen)[^)]*)\)|\+\s*digital.*$',
+                  ' ', out['product'], flags=re.I)
+    out['name'] = re.sub(r'\s+', ' ', name).strip(' -–:+') or out['product']
+    if read['query']:
+        kind = 'tv' if read['season'] else None
+        out['results'] = search(read['query'], kind)
+        if not out['results'] and ':' in read['query']:   # "Twin Peaks: From Z to A"
+            read['query'] = read['query'].split(':')[0].strip()
+            out['results'] = search(read['query'], kind)
+        if read['bundle'] and not read['season']:
+            out['collections'] = search_collections(read['query'])
+    return out
+
+
+# ---- Items ----
+
+def parse_seasons(value):
+    """'1-3, 5' or [1, 2] -> '1,2,3,5'; empty means the whole show."""
+    if isinstance(value, list):
+        nums = {int(v) for v in value if str(v).strip().isdigit()}
+    else:
+        nums = set()
+        for part in re.split(r'[,\s]+', str(value or '')):
+            m = re.fullmatch(r'(\d+)\s*[-–]\s*(\d+)', part)
+            if m:
+                lo, hi = sorted((int(m.group(1)), int(m.group(2))))
+                nums.update(range(lo, min(hi, lo + 60) + 1))
+            elif part.isdigit():
+                nums.add(int(part))
+    return ','.join(str(n) for n in sorted(nums)) or None
+
+
+def seasons_text(seasons):
+    """'1,2,3,5' -> 'Seasons 1–3, 5'; None -> None."""
+    nums = [int(n) for n in (seasons or '').split(',') if n]
+    if not nums:
+        return None
+    runs, start, prev = [], nums[0], nums[0]
+    for n in nums[1:] + [None]:
+        if n is not None and n == prev + 1:
+            prev = n
+            continue
+        runs.append(f'{start}–{prev}' if prev > start else str(start))
+        if n is not None:
+            start = prev = n
+    return ('Season ' if len(nums) == 1 else 'Seasons ') + ', '.join(runs)
+
+
+def save_item(data, item=None):
+    """Create or update an item and what's on it, from the admin form's JSON:
+    {name, format, upc, location, notes, contents: [{tmdb_type, tmdb_id, seasons}]}"""
+    name = (data.get('name') or '').strip()[:300]
+    contents = data.get('contents') or []
+    if not contents:
+        raise MovieError("Add at least one movie or show that's on it")
+    upc = data.get('upc')
+    if upc:
+        upc = normalize_upc(upc)
+        if not upc:
+            raise MovieError("That barcode doesn't check out")
+    fmt = data.get('format') or None
+    if fmt and fmt not in FORMATS:
+        fmt = 'Other'
+
+    titles = []
+    for c in contents:
+        kind = c.get('tmdb_type')
+        if kind not in ('movie', 'tv'):
+            raise MovieError('Unknown title type')
+        title = get_or_create_title(kind, c.get('tmdb_id'))
+        titles.append((title, parse_seasons(c.get('seasons')) if kind == 'tv' else None))
+
+    if item is None:
+        item = VideoItem(date_added=_now())
+        db.session.add(item)
+    item.name = name or (titles[0][0].name if len(titles) == 1 else ' / '.join(t.name for t, _ in titles))[:300]
+    item.format = fmt
+    item.upc = upc or None
+    item.location = (data.get('location') or '').strip()[:200] or None
+    item.notes = (data.get('notes') or '').strip() or None
+    item.contents = [VideoItemTitle(title=t, seasons=s, position=i) for i, (t, s) in enumerate(titles)]
+    db.session.commit()
+    return item
+
+
+def delete_item(item):
+    """Titles stay in the catalog (the watchlist will want them); the shelf and
+    the TV only show titles that are on some item."""
+    db.session.delete(item)
+    db.session.commit()
+
+
+def title_dict(title):
+    return {
+        'id': title.id, 'tmdb_type': title.tmdb_type, 'tmdb_id': title.tmdb_id,
+        'name': title.name, 'year': title.year, 'end_year': title.end_year,
+        'poster': image(title.poster_path, 'w154'), 'season_count': title.season_count,
+        'collection_id': title.collection_id, 'collection_name': title.collection_name,
+        'certification': title.certification, 'hidden': title.hidden,
+    }
+
+
+def item_dict(item):
+    return {
+        'id': item.id, 'name': item.name, 'format': item.format, 'upc': item.upc,
+        'location': item.location, 'notes': item.notes,
+        'contents': [dict(title_dict(c.title), seasons=c.seasons,
+                          seasons_text=seasons_text(c.seasons)) for c in item.contents],
+    }
+
+
+# ---- The shelf ----
+
+def _format_rank(fmt):
+    return FORMATS.index(fmt) if fmt in FORMATS else len(FORMATS)
+
+
+def shelf_card(title):
+    """A title as the shelf page and the TV show it: what we have it on, merged
+    across every item it's in."""
+    formats = sorted({c.item.format for c in title.copies if c.item.format}, key=_format_rank)
+    seasons_all = any(not c.seasons for c in title.copies)
+    seasons = set()
+    for c in title.copies:
+        seasons.update(int(n) for n in (c.seasons or '').split(',') if n)
+    owned = None
+    if title.tmdb_type == 'tv':
+        everything = seasons_all or (title.season_count and seasons >= set(range(1, title.season_count + 1)))
+        if everything:
+            owned = 'Complete series' if title.end_year else 'All seasons'
+        elif seasons:
+            owned = seasons_text(','.join(map(str, sorted(seasons))))
+    years = (f'{title.year}–{title.end_year}' if title.end_year and title.end_year != title.year
+             else (f'{title.year}–' if title.tmdb_type == 'tv' and title.year else title.year))
+    added = max((c.item.date_added for c in title.copies), default=title.date_added)
+    return {
+        'id': title.id, 'kind': title.tmdb_type, 'tmdb_id': title.tmdb_id,
+        'name': title.name, 'sort': title.sort_name or sort_name(title.name),
+        'year': title.year, 'years': str(years) if years else None,
+        'poster': image(title.poster_path, 'w342'),
+        'formats': [FORMAT_SHORT.get(f, f) for f in formats],
+        'seasons': owned,
+        'runtime': title.runtime, 'certification': title.certification,
+        'people': title.people, 'genres': title.genres,
+        'collection': title.collection_name,
+        'added': added.isoformat() if added else None,
+        'url': f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}',
+    }
+
+
+def runtime_text(minutes):
+    if not minutes:
+        return None
+    h, m = divmod(minutes, 60)
+    return f'{h}h {m}m' if h and m else (f'{h}h' if h else f'{m}m')
+
+
+def title_payload(title):
+    """A title for the bar TV, shaped like a release so the screensaver can show it."""
+    card = shelf_card(title)
+    if title.tmdb_type == 'movie':
+        line = f'Directed by {title.people}' if title.people else ''
+        meta = [card['years'], runtime_text(title.runtime), title.certification]
+    else:
+        line = f'Created by {title.people}' if title.people else ''
+        meta = [card['years'], card['seasons'], title.certification]
+    return {
+        'kind': 'movie',
+        'id': title.id,
+        'title': title.name,
+        'artist': line,
+        'release_year': None,
+        'meta': ' · '.join(str(m) for m in meta if m),
+        'cover_image_url': image(title.poster_path, 'w780'),
+        'backdrop_image_url': image(title.backdrop_path, 'w1280'),
+        'chips': card['formats'],
+        'formats': [],
+        'tracklist': [],
+    }
+
+
+def random_title():
+    return (Title.query.filter(Title.hidden == False, Title.copies.any())
+            .order_by(db.func.random()).first())

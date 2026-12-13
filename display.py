@@ -72,6 +72,8 @@ def release_payload(release):
 
 # Share of screensaver slots that go to the game shelf (when there are games)
 GAME_SHARE = 0.25
+# ...and to the movie shelf (when there are movies)
+MOVIE_SHARE = 0.2
 
 
 def _range_text(lo, hi, unit):
@@ -105,7 +107,7 @@ def random_game():
 
 
 def random_screensaver_item():
-    """Mostly records, with photos mixed in at PHOTO_SHARE and games at GAME_SHARE."""
+    """Mostly records, with photos, games and movies mixed in at their shares."""
     roll = random.random()
     if roll < PHOTO_SHARE:
         photo = random_photo()
@@ -115,6 +117,11 @@ def random_screensaver_item():
         game = random_game()
         if game:
             return game_payload(game)
+    elif roll < PHOTO_SHARE + GAME_SHARE + MOVIE_SHARE:
+        import movies
+        title = movies.random_title()
+        if title:
+            return movies.title_payload(title)
     release = random_release()
     if release:
         return release_payload(release)

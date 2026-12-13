@@ -883,6 +883,8 @@ body {
     white-space: nowrap;
 }
 #games-link:hover { color: #f0f0f0; }
+#movies-link { color: #888888; text-decoration: none; white-space: nowrap; }
+#movies-link:hover { color: #f0f0f0; }
 
 .games-page #controls { padding: 0 20px; }
 
@@ -1086,4 +1088,36 @@ body { position: relative; }
 
 @media (max-width: 640px) {
     #site-menu { top: 14px; right: 12px; }
+}
+
+/* =====================
+   MOVIE SHELF (/movies): posters, so taller than game boxes
+   ===================== */
+
+.movie-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+
+.poster-box {
+    aspect-ratio: 2 / 3;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #262626;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+.poster-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-box span { padding: 12px; font-size: 0.85rem; color: #aaaaaa; }
+
+.movie-card.picked .poster-box {
+    outline: 2px solid #e8e1d3;
+    outline-offset: 4px;
+    animation: picked-pulse 1.2s ease 2;
+}
+
+.tmdb-credit span { max-width: 640px; line-height: 1.5; }
+
+@media (max-width: 640px) {
+    .movie-grid { grid-template-columns: repeat(2, 1fr); }
 }

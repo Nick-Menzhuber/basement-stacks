@@ -56,10 +56,11 @@ def clean_discogs_markup(text):
 @app.route('/')
 def welcome():
     releases = Release.query.join(Artist).order_by(Artist.sort_name, Release.release_year).limit(10).all()
-    from models import Game
+    from models import Game, Title
     game_count = Game.query.filter(Game.hidden == False).count()
+    movie_count = Title.query.filter(Title.hidden == False, Title.copies.any()).count()
     return render_template('index.html', releases=releases, format_counts=format_counts(),
-                           game_count=game_count)
+                           game_count=game_count, movie_count=movie_count)
 
 # How the header names each format, in the order it lists them
 FORMAT_COUNT_LABELS = [('Vinyl', 'LPs'), ('CD', 'CDs'), ('Cassette', 'tapes'), ('7"', '45s')]
@@ -489,6 +490,26 @@ def display_game_preview(id):
     game = db.get_or_404(Game, id)
     return render_template('display.html', live=False,
                            preview=bar_display.game_payload(game))
+
+@app.route('/movies')
+def movie_shelf():
+    """The movie shelf: titles (not boxes), filtered and sorted in the browser."""
+    import movies
+    from models import Title, VideoItemTitle
+    titles = (Title.query.filter(Title.hidden == False, Title.copies.any())
+              .options(db.selectinload(Title.copies).joinedload(VideoItemTitle.item)).all())
+    cards = [movies.shelf_card(t) for t in titles]
+    present = {f for c in cards for f in c['formats']}
+    formats = [movies.FORMAT_SHORT[f] for f in movies.FORMATS if movies.FORMAT_SHORT[f] in present]
+    return render_template('movies.html', titles=cards, formats=formats)
+
+@app.route('/display/movie/<int:id>')
+def display_movie_preview(id):
+    """Static preview of a movie or show in the TV layout."""
+    import movies
+    from models import Title
+    title = db.get_or_404(Title, id)
+    return render_template('display.html', live=False, preview=movies.title_payload(title))
 
 @app.route('/display/photo/<int:id>')
 def display_photo_preview(id):

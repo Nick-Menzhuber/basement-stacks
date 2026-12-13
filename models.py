@@ -279,3 +279,60 @@ class Reading(db.Model):
     book = db.relationship('Book', backref=db.backref(
         'readings', lazy=True, cascade='all, delete-orphan',
         order_by='(Reading.started.is_(None), Reading.started, Reading.id)'))
+
+
+class Title(db.Model):
+    """A movie or TV show, from TMDB. The shelf shows titles, never boxes: one
+    title can be on several discs (Raiders on 4K and DVD), and one disc set can
+    hold several titles (the Indiana Jones set)."""
+    __tablename__ = 'titles'
+    __table_args__ = (db.UniqueConstraint('tmdb_type', 'tmdb_id'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    tmdb_type = db.Column(db.String(5), nullable=False)        # 'movie' or 'tv'
+    tmdb_id = db.Column(db.Integer, nullable=False)
+    name = db.Column(db.String(300), nullable=False)
+    sort_name = db.Column(db.String(300), nullable=True)       # 'raiders of the lost ark', no leading 'the'
+    year = db.Column(db.Integer, nullable=True)
+    end_year = db.Column(db.Integer, nullable=True)            # TV, once it has ended
+    overview = db.Column(db.Text, nullable=True)
+    poster_path = db.Column(db.String(100), nullable=True)     # TMDB image path, e.g. '/abc.jpg'
+    backdrop_path = db.Column(db.String(100), nullable=True)
+    runtime = db.Column(db.Integer, nullable=True)             # minutes (movies)
+    season_count = db.Column(db.Integer, nullable=True)        # TV
+    genres = db.Column(db.String(300), nullable=True)
+    people = db.Column(db.String(300), nullable=True)          # directors, or TV creators
+    certification = db.Column(db.String(20), nullable=True)    # US: PG-13, TV-14...
+    collection_id = db.Column(db.Integer, nullable=True)       # TMDB collection, e.g. Indiana Jones
+    collection_name = db.Column(db.String(300), nullable=True)
+    hidden = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    date_added = db.Column(db.DateTime, nullable=False)
+    updated_at = db.Column(db.DateTime, nullable=True)
+
+
+class VideoItem(db.Model):
+    """A physical thing on the shelf: one disc, or a box set of several."""
+    __tablename__ = 'video_items'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(300), nullable=False)           # as on the spine
+    format = db.Column(db.String(30), nullable=True)           # '4K Ultra HD', 'Blu-ray', 'DVD'...
+    upc = db.Column(db.String(14), nullable=True, index=True)
+    location = db.Column(db.String(200), nullable=True)
+    notes = db.Column(db.Text, nullable=True)
+    date_added = db.Column(db.DateTime, nullable=False)
+
+
+class VideoItemTitle(db.Model):
+    """What's on an item. seasons is for TV: '1,2,3', or empty for all of it."""
+    __tablename__ = 'video_item_titles'
+
+    id = db.Column(db.Integer, primary_key=True)
+    item_id = db.Column(db.Integer, db.ForeignKey('video_items.id', ondelete='CASCADE'), nullable=False, index=True)
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id'), nullable=False, index=True)
+    seasons = db.Column(db.String(200), nullable=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+
+    item = db.relationship('VideoItem', backref=db.backref(
+        'contents', lazy=True, order_by='VideoItemTitle.position', cascade='all, delete-orphan'))
+    title = db.relationship('Title', backref=db.backref('copies', lazy=True))
