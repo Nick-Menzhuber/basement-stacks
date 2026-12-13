@@ -436,6 +436,22 @@ def _format_rank(fmt):
     return FORMATS.index(fmt) if fmt in FORMATS else len(FORMATS)
 
 
+def collection_sort_name(name):
+    """'The Lord of the Rings Collection' -> 'lord of the rings';
+    'Teenage Mutant Ninja Turtles (Original) Collection' -> 'teenage mutant ninja turtles'."""
+    name = re.sub(r'\([^)]*\)', ' ', name or '')
+    name = re.sub(r'\s+collection\s*$', '', name.strip(), flags=re.I)
+    return sort_name(name)
+
+
+def shelf_sort(title):
+    """A-Z key: films in a TMDB collection shelve together under its name, like an
+    artist's records, and the page breaks ties by year (Star Wars, Empire, Jedi...)."""
+    if title.collection_name:
+        return collection_sort_name(title.collection_name)
+    return title.sort_name or sort_name(title.name)
+
+
 def shelf_card(title):
     """A title as the shelf page and the TV show it: what we have it on, merged
     across every item it's in."""
@@ -456,7 +472,7 @@ def shelf_card(title):
     added = max((c.item.date_added for c in title.copies), default=title.date_added)
     return {
         'id': title.id, 'kind': title.tmdb_type, 'tmdb_id': title.tmdb_id,
-        'name': title.name, 'sort': title.sort_name or sort_name(title.name),
+        'name': title.name, 'sort': shelf_sort(title),
         'year': title.year, 'years': str(years) if years else None,
         'poster': image(title.poster_path, 'w342'),
         'formats': [FORMAT_SHORT.get(f, f) for f in formats],
