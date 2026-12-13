@@ -543,11 +543,6 @@ def title_payload(title):
     }
 
 
-def random_title():
-    return (Title.query.filter(Title.hidden == False, Title.copies.any())
-            .order_by(db.func.random()).first())
-
-
 # ---- Shelf groups (admin) ----
 
 def _brief(title):

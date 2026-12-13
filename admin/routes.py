@@ -583,6 +583,8 @@ def update_book(id):
 @login_required
 def delete_book(id):
     book = db.get_or_404(Book, id)
+    import screensaver
+    screensaver.forget('book', id)
     db.session.delete(book)
     db.session.commit()
     return jsonify({'deleted': id})
@@ -753,3 +755,58 @@ def update_shelf_group(id):
 def delete_shelf_group(id):
     movie_lookup.delete_group(db.get_or_404(ShelfGroup, id))
     return jsonify(movie_lookup.groups_state())
+
+
+# ---- Screensaver: what's on it, staff picks, and the mix ----
+import screensaver as tv_mix
+
+def _screensaver_error(e):
+    db.session.rollback()
+    return jsonify({'error': str(e)}), 400
+
+@admin_bp.route('/screensaver')
+@login_required
+def screensaver_admin():
+    return render_template('admin/screensaver.html')
+
+@admin_bp.route('/api/screensaver')
+@login_required
+def screensaver_state():
+    return jsonify(tv_mix.admin_state())
+
+@admin_bp.route('/api/screensaver/flags')
+@login_required
+def screensaver_flags():
+    """For the controls on each shelf's admin page."""
+    return jsonify({'flags': tv_mix.flags(), 'pickers': tv_mix.pickers()})
+
+@admin_bp.route('/api/screensaver/item', methods=['PUT'])
+@login_required
+def screensaver_item():
+    data = request.get_json(silent=True) or {}
+    try:
+        result = tv_mix.set_flags(data.get('kind'), data.get('id'),
+                                  on=data.get('on') if 'on' in data else None,
+                                  pick=data.get('pick') or None,
+                                  clear_pick='pick' in data and not data.get('pick'))
+    except tv_mix.ScreensaverError as e:
+        return _screensaver_error(e)
+    return jsonify(result)
+
+@admin_bp.route('/api/screensaver/mix', methods=['PUT'])
+@login_required
+def screensaver_mix():
+    try:
+        tv_mix.set_mix(request.get_json(silent=True) or {})
+    except tv_mix.ScreensaverError as e:
+        return _screensaver_error(e)
+    return jsonify(tv_mix.admin_state())
+
+@admin_bp.route('/api/screensaver/pickers', methods=['PUT'])
+@login_required
+def screensaver_pickers():
+    try:
+        tv_mix.set_pickers((request.get_json(silent=True) or {}).get('names'))
+    except tv_mix.ScreensaverError as e:
+        return _screensaver_error(e)
+    return jsonify(tv_mix.admin_state())

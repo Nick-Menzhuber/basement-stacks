@@ -480,16 +480,18 @@ def display_live():
 def display_release_preview(id):
     """Static preview of any release in the TV layout. Doesn't change the TV."""
     release = db.get_or_404(Release, id)
+    import screensaver
     return render_template('display.html', live=False,
-                           preview=bar_display.release_payload(release))
+                           preview=screensaver.with_pick('release', id, bar_display.release_payload(release)))
 
 @app.route('/display/game/<int:id>')
 def display_game_preview(id):
     """Static preview of a game in the TV layout."""
     from models import Game
     game = db.get_or_404(Game, id)
+    import screensaver
     return render_template('display.html', live=False,
-                           preview=bar_display.game_payload(game))
+                           preview=screensaver.with_pick('game', id, bar_display.game_payload(game)))
 
 @app.route('/movies')
 def movie_shelf():
@@ -510,7 +512,29 @@ def display_movie_preview(id):
     import movies
     from models import Title
     title = db.get_or_404(Title, id)
-    return render_template('display.html', live=False, preview=movies.title_payload(title))
+    import screensaver
+    return render_template('display.html', live=False,
+                           preview=screensaver.with_pick('title', id, movies.title_payload(title)))
+
+@app.route('/display/book/<int:id>')
+def display_book_preview(id):
+    """Static preview of a book in the TV layout."""
+    import screensaver
+    from models import Book
+    book = db.get_or_404(Book, id)
+    return render_template('display.html', live=False,
+                           preview=screensaver.with_pick('book', id, screensaver.book_payload(book)))
+
+@app.route('/books/<int:id>/cover.jpg')
+def book_cover(id):
+    """A book's cover, for the bar TV. Hidden books stay private."""
+    from models import Book
+    book = Book.query.filter_by(id=id, hidden=False).first_or_404()
+    if not book.cover:
+        return '', 404
+    response = Response(book.cover, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'public, max-age=86400'
+    return response
 
 @app.route('/display/photo/<int:id>')
 def display_photo_preview(id):

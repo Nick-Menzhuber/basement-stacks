@@ -23,9 +23,6 @@ TV_SIZE = 2560      # longest edge, px: sharp on a 1440p screen, fine on 4K
 THUMB_SIZE = 240
 MAX_PIXELS = 80_000_000   # refuse absurd images before decoding them
 
-# Share of screensaver slots that show a photo, when photos are on
-PHOTO_SHARE = 0.2
-
 
 class PhotoError(ValueError):
     pass

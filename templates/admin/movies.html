@@ -280,7 +280,8 @@
             var hide = c.id ? '<button type="button" class="link hide" data-i="' + i + '">' + (c.hidden ? 'Show on the shelf' : 'Hide from the shelf and TV') + '</button>' : '';
             return '<li class="entry' + (c.hidden ? ' hidden-title' : '') + '">' + posterHTML(c.poster) +
                 '<span class="info"><span class="name">' + esc(c.name) + kindTag(c.tmdb_type) + '</span>' +
-                '<span class="meta">' + esc(c.year || '') + '</span>' + also + seasons + hide + '</span>' +
+                '<span class="meta">' + esc(c.year || '') + '</span>' + also + seasons + hide +
+                (c.id && !c.hidden ? '<span class="tvc" data-kind="title" data-id="' + c.id + '"></span>' : '') + '</span>' +
                 '<button type="button" class="remove" data-i="' + i + '" title="Take it off this item" aria-label="Remove">×</button></li>';
         }).join('');
     }
@@ -571,4 +572,5 @@
     load();
 })();
 </script>
+<script src="/static/screensaver-controls.js"></script>
 {% endblock %}

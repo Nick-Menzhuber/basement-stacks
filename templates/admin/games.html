@@ -4,6 +4,7 @@
 <h2 style="margin-top: 0;">Games</h2>
 <p style="color: #888; font-size: 0.9rem; margin-top: -0.5rem;">
     Untick a game to hide it from the game shelf and the TV. The nightly BGG sync never un-hides anything.
+    <b>TV</b> keeps it on the shelf but off the screensaver; ☆ makes it someone’s staff pick.
     <span id="hidden-count"></span>
 </p>
 
@@ -22,6 +23,7 @@
                 <span class="meta">{{ [g.publisher, g.year_published]|select|join(' · ') }}</span>
             </span>
         </label>
+        <span class="tvc" data-compact data-kind="game" data-id="{{ g.id }}"></span>
     </li>
     {% endfor %}
 </ul>
@@ -32,7 +34,9 @@
         border: 1px solid #444; color: #eee; border-radius: 4px; font-size: 0.95rem;
     }
     #game-list { list-style: none; padding: 0; margin: 1rem 0 0; }
-    #game-list li { border-top: 1px solid #262626; }
+    #game-list li { border-top: 1px solid #262626; display: flex; align-items: center; gap: 0.5rem; }
+    #game-list li > label { flex: 1; min-width: 0; }
+    #game-list li.hidden-game .tvc { visibility: hidden; }
     #game-list label { display: flex; align-items: center; gap: 0.9rem; padding: 0.5rem 0.25rem; cursor: pointer; }
     #game-list input[type=checkbox] { width: 20px; height: 20px; accent-color: #4a7c59; flex: 0 0 auto; margin: 0; }
     #game-list .thumb {
@@ -57,7 +61,7 @@
 
     list.addEventListener('change', function (e) {
         var box = e.target;
-        if (!box.matches('input[type=checkbox]')) return;
+        if (!box.matches('input[type=checkbox]') || box.closest('.tvc')) return;
         var li = box.closest('li');
         var hidden = !box.checked;
         li.classList.toggle('hidden-game', hidden);
@@ -87,4 +91,5 @@
 
     updateCount();
 </script>
+<script src="/static/screensaver-controls.js"></script>
 {% endblock %}

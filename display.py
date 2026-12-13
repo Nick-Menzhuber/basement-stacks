@@ -4,7 +4,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from credits import credit_text
-from photos import PHOTO_SHARE, random_photo, photo_payload
+from photos import photo_payload   # app.py previews photos through here
 from models import db, Release, Artist, Game, DisplayState, Announcement, DisplaySetting
 
 # A "now playing" record goes stale after this long without a change, and the
@@ -70,12 +70,6 @@ def release_payload(release):
     }
 
 
-# Share of screensaver slots that go to the game shelf (when there are games)
-GAME_SHARE = 0.25
-# ...and to the Screening Room (when there are movies)
-MOVIE_SHARE = 0.2
-
-
 def _range_text(lo, hi, unit):
     if lo and hi and lo != hi:
         return f'{lo}–{hi} {unit}'
@@ -102,40 +96,10 @@ def game_payload(game):
     }
 
 
-def random_game():
-    return Game.query.filter(Game.hidden == False).order_by(db.func.random()).first()
-
-
 def random_screensaver_item():
-    """Mostly records, with photos, games and movies mixed in at their shares."""
-    roll = random.random()
-    if roll < PHOTO_SHARE:
-        photo = random_photo()
-        if photo:
-            return photo_payload(photo)
-    elif roll < PHOTO_SHARE + GAME_SHARE:
-        game = random_game()
-        if game:
-            return game_payload(game)
-    elif roll < PHOTO_SHARE + GAME_SHARE + MOVIE_SHARE:
-        import movies
-        title = movies.random_title()
-        if title:
-            return movies.title_payload(title)
-    release = random_release()
-    if release:
-        return release_payload(release)
-    game = random_game()  # no records at all: games only
-    return game_payload(game) if game else None
-
-
-def random_release():
-    return (
-        Release.query.join(Artist)
-        .filter(Release.hidden == False, Artist.hidden.isnot(True))
-        .order_by(db.func.random())
-        .first()
-    )
+    """One thing for the screensaver, at the shares set on the admin Screensaver page."""
+    import screensaver
+    return screensaver.random_item()
 
 
 def current_payload():

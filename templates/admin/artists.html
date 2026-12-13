@@ -57,6 +57,10 @@
                 <span>Various Artists</span>
             </label>
         </div>
+        <div style="grid-column: 1 / -1;">
+            <span class="tvc" id="tvc-artist" data-kind="artist" data-picks="no"></span>
+            <div style="font-size: 0.75rem; color: #777; margin-top: 0.3rem;">Off the TV takes all their records off the screensaver. They stay on the shelf.</div>
+        </div>
     </div>
 
     <div style="margin-top: 1.5rem; display: flex; gap: 0.75rem;">
@@ -159,6 +163,7 @@
         document.getElementById('primary-artist-name').textContent = artist.primary_artist_name ? `→ ${artist.primary_artist_name}` : '';
         document.getElementById('f-hidden').checked = artist.hidden || false;
         document.getElementById('f-is_various_artists').checked = artist.is_various_artists || false;
+        document.getElementById('tvc-artist').dataset.id = artist.id;
 
         document.getElementById('editor').style.display = 'block';
         document.getElementById('save-status').textContent = '';
@@ -345,4 +350,5 @@ document.getElementById('needs-pick').addEventListener('click', e => {
 loadNeedsPick();
 
 </script>
+<script src="/static/screensaver-controls.js"></script>
 {% endblock %}

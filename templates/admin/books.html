@@ -82,6 +82,11 @@
                     <button type="button" class="secondary small" id="finish-today">Finished today</button>
                     <button type="button" class="link" id="add-reading">Add a reading</button>
                 </div>
+                <div class="wide" id="tv-section" hidden>
+                    <h3>Bar TV</h3>
+                    <span class="tvc" id="tvc-book" data-kind="book"></span>
+                    <p class="hint">Books you’re reading come up on the screensaver. A staff pick comes up whether you’re reading it or not.</p>
+                </div>
                 <details class="wide">
                     <summary>Description and subjects</summary>
                     <label>Description <textarea name="description" rows="5"></textarea></label>
@@ -455,6 +460,8 @@
         $('source').textContent = data.source ? 'From ' + data.source : '';
         $('save-button').textContent = id ? 'Save changes' : 'Add to the shelf';
         $('delete-button').hidden = !id;
+        $('tv-section').hidden = !id;
+        if (id) $('tvc-book').dataset.id = id;
 
         var copies = (data.copies || []).filter(function (c) { return c.id !== id; });
         $('dupes').hidden = !copies.length;
@@ -690,4 +697,5 @@
     loadShelf();
 })();
 </script>
+<script src="/static/screensaver-controls.js"></script>
 {% endblock %}

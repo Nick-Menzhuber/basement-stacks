@@ -267,6 +267,19 @@
         .idle .cover-box { transition: all 0.9s ease; }
 
         .label svg { width: 2.8vh; height: 2.8vh; opacity: 0.7; }
+        .label.pick { color: #f0c766; }
+        .label.pick svg { opacity: 1; }
+
+        /* ---- Books: a cover, or the title set as one when there isn't a cover ---- */
+        .cover-box .cover.book-blank {
+            width: 48vh; height: 72vh; box-sizing: border-box; padding: 6vh 4vh;
+            background: linear-gradient(160deg, #3b2f2a, #1f1a17); border: 1px solid rgba(232, 225, 211, 0.15);
+            display: flex; flex-direction: column; justify-content: center; gap: 3vh;
+            font-family: Georgia, serif; color: #e8e1d3; text-align: center;
+        }
+        .book-blank b { font-size: 4.4vh; line-height: 1.15; }
+        .book-blank span { font-size: 2.6vh; opacity: 0.7; }
+        .subtitle { font-size: 3vh; line-height: 1.2; margin: -0.5vh 0 1.5vh; color: rgba(240, 240, 240, 0.7); }
 
         .chips { display: flex; flex-wrap: wrap; gap: 1.6vh; margin: 1.5vh 0 0; }
         .chip {
@@ -422,6 +435,15 @@
             '<circle cx="12" cy="12" r="1.4" fill="currentColor"/>' +
             '<circle cx="15.5" cy="15.5" r="1.4" fill="currentColor"/></svg>';
 
+        var STAR_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none">' +
+            '<path d="M12 2.8l2.8 6 6.5.7-4.9 4.4 1.4 6.4L12 17l-5.8 3.3 1.4-6.4-4.9-4.4 6.5-.7z"/></svg>';
+
+        // A staff pick says whose it is, whichever way it came up
+        function labelHTML(item, icon, text) {
+            if (item.pick) return '<p class="label pick">' + STAR_ICON + esc(item.pick) + '’s Pick</p>';
+            return '<p class="label">' + icon + text + '</p>';
+        }
+
         function gameHTML(game) {
             var cover = game.cover_image_url || '';
             var chips = [game.players, game.playtime].filter(Boolean).map(function (c) {
@@ -431,7 +453,7 @@
                 '<div class="layout">' +
                     '<div class="cover-box"><img class="cover" src="' + esc(cover) + '" alt=""></div>' +
                     '<div class="info">' +
-                        '<p class="label">' + DIE_ICON + 'From the Game Shelf</p>' +
+                        labelHTML(game, DIE_ICON, 'From the Game Shelf') +
                         '<h1 class="title">' + esc(game.title) + '</h1>' +
                         (game.artist ? '<h2 class="artist">' + esc(game.artist) + '</h2>' : '') +
                         (game.release_year ? '<p class="meta">' + esc(game.release_year) + '</p>' : '') +
@@ -456,7 +478,7 @@
                 '<div class="layout">' +
                     '<div class="cover-box"><img class="cover" src="' + esc(poster) + '" alt=""></div>' +
                     '<div class="info">' +
-                        '<p class="label">' + FILM_ICON + 'From the Screening Room</p>' +
+                        labelHTML(movie, FILM_ICON, 'From the Screening Room') +
                         '<h1 class="title">' + esc(movie.title) + '</h1>' +
                         (movie.artist ? '<h2 class="artist">' + esc(movie.artist) + '</h2>' : '') +
                         (movie.meta ? '<p class="meta">' + esc(movie.meta) + '</p>' : '') +
@@ -465,6 +487,29 @@
                     '</div>' +
                 '</div>' +
                 '<div class="brand">THE BASEMENT STACKS<span class="rid">DATA FROM TMDB</span></div>';
+        }
+
+        var BOOK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">' +
+            '<path d="M12 6.5C10 5 7 4.5 3 5v13c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5zM12 6.5v13"/></svg>';
+
+        function bookHTML(book) {
+            var cover = book.cover_image_url;
+            return (cover ? '<div class="backdrop" style="background-image:url(\'' + esc(cover) + '\')"></div>' : '') +
+                '<div class="layout">' +
+                    '<div class="cover-box">' + (cover
+                        ? '<img class="cover" src="' + esc(cover) + '" alt="">'
+                        : '<div class="cover book-blank"><b>' + esc(book.title) + '</b><span>' + esc(book.artist) + '</span></div>') + '</div>' +
+                    '<div class="info">' +
+                        labelHTML(book, BOOK_ICON, book.reading ? 'Currently Reading' : 'From the Library') +
+                        '<h1 class="title">' + esc(book.title) + '</h1>' +
+                        (book.subtitle ? '<p class="subtitle">' + esc(book.subtitle) + '</p>' : '') +
+                        (book.artist ? '<h2 class="artist">' + esc(book.artist) + '</h2>' : '') +
+                        (book.meta ? '<p class="meta">' + esc(book.meta) + '</p>' : '') +
+                        (book.pick && book.reading ? '<div class="chips"><span class="chip">Reading it now</span></div>' : '') +
+                        '<div class="tracklist"></div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="brand">THE BASEMENT STACKS</div>';
         }
 
         function photoHTML(photo) {
@@ -482,7 +527,9 @@
             if (release.kind === 'photo') return photoHTML(release);
             if (release.kind === 'game') return gameHTML(release);
             if (release.kind === 'movie') return movieHTML(release);
+            if (release.kind === 'book') return bookHTML(release);
             var label = mode === 'idle' ? 'From the Stacks' : 'Now Playing';
+            var pick = mode === 'idle' && release.pick;
             var meta = [];
             if (release.release_year) meta.push(release.release_year);
             if (release.formats && release.formats.length) meta.push(release.formats.join(' · '));
@@ -491,7 +538,7 @@
                 '<div class="layout">' +
                     '<img class="cover" src="' + esc(cover) + '" alt="">' +
                     '<div class="info">' +
-                        '<p class="label"><img src="' + RECORD_ICON + '" alt="">' + label + '</p>' +
+                        (pick ? labelHTML(release) : '<p class="label"><img src="' + RECORD_ICON + '" alt="">' + label + '</p>') +
                         '<h1 class="title">' + esc(release.title) + '</h1>' +
                         '<h2 class="artist">' + esc(release.artist) + '</h2>' +
                         '<p class="meta">' + esc(meta.join('   ·   ')) + '</p>' +
@@ -544,7 +591,7 @@
                 activeStage = next;
             }
             var img = stage.querySelector('.cover, .photo');
-            if (img.complete) swap();
+            if (!img || img.tagName !== 'IMG' || img.complete) swap();
             else {
                 img.onload = swap;
                 img.onerror = swap;

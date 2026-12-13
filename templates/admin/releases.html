@@ -62,6 +62,9 @@
             <input type="checkbox" id="f-is_customized">
             <span>Marked as reviewed</span>
         </label>
+        <div style="grid-column: 1 / -1; padding-top: 0.25rem;">
+            <span class="tvc" id="tvc-release" data-kind="release"></span>
+        </div>
     </div>
 
     <div style="margin-top: 1.5rem; display: flex; gap: 0.75rem;">
@@ -142,6 +145,7 @@
         document.getElementById('f-notes').value = release.notes || '';
         document.getElementById('f-hidden').checked = release.hidden || false;
         document.getElementById('f-is_customized').checked = release.is_customized || false;
+        document.getElementById('tvc-release').dataset.id = release.id;
 
         document.getElementById('editor').style.display = 'block';
         document.getElementById('save-status').textContent = '';
@@ -181,4 +185,5 @@
         });
     }
 </script>
+<script src="/static/screensaver-controls.js"></script>
 {% endblock %}

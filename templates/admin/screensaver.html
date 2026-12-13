@@ -1,0 +1,242 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Screensaver</h2>
+<p class="hint" style="margin-top: -0.4rem;">
+    What the bar TV shows when nothing’s playing. Switch things off the TV, or make them a staff pick,
+    from each shelf’s admin page. Changes here reach the TV with its next slide.
+</p>
+<p id="status" role="status"></p>
+
+<section class="panel">
+    <h3>The mix</h3>
+    <p class="hint">How often each kind of thing comes up. Anything with nothing to show sits out, and its share goes to the rest.</p>
+    <div id="mix"></div>
+    <div class="actions">
+        <button type="button" id="save-mix">Save the mix</button>
+        <span id="mix-saved" class="hint" style="margin: 0;"></span>
+    </div>
+</section>
+
+<section class="panel">
+    <h3>Staff picks</h3>
+    <p class="hint">Whose picks can be featured. The TV shows a pick as “★ Name’s Pick”.</p>
+    <div id="pickers" class="chips"></div>
+    <form id="picker-form" class="row">
+        <input id="picker-name" placeholder="Add a name" maxlength="40" autocomplete="off" aria-label="Add a name">
+        <button type="submit" class="secondary">Add</button>
+    </form>
+    <ul id="picks" class="rows"></ul>
+    <p id="no-picks" class="hint" hidden>No picks yet. Open a record, game, movie or book in the admin and choose ★ whose pick it is.</p>
+</section>
+
+<section class="panel">
+    <h3>Currently reading</h3>
+    <p class="hint">Books with a reading under way come up in the books share.</p>
+    <ul id="reading" class="rows"></ul>
+    <p id="no-reading" class="hint" hidden>Nothing right now. Mark “Started today” on a book to put it here.</p>
+</section>
+
+<section class="panel">
+    <h3>Off the screensaver</h3>
+    <p class="hint">Still on their shelves and in search, just never on the TV.</p>
+    <ul id="off" class="rows"></ul>
+    <p id="no-off" class="hint" hidden>Everything is on.</p>
+</section>
+
+<style>
+    [hidden] { display: none !important; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.3rem 0 0.6rem; }
+    #status { color: #bbb; font-size: 0.9rem; }
+    #status:empty { display: none; }
+    #status.error { color: #e08a7a; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.25rem; }
+    h3 { font-size: 1.05rem; color: #ddd; margin: 0; }
+    input, select {
+        padding: 0.5rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit;
+    }
+    button {
+        padding: 0.5rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem; white-space: nowrap;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.small { padding: 0.3rem 0.7rem; font-size: 0.82rem; }
+    .row { display: flex; gap: 0.5rem; margin: 0.6rem 0 0.4rem; }
+    .row input { flex: 1; max-width: 260px; }
+    .actions { display: flex; gap: 0.75rem; align-items: center; margin-top: 0.8rem; }
+
+    .mix-row { display: grid; grid-template-columns: 9.5rem 1fr 3.2rem; gap: 0.8rem; align-items: center; padding: 0.35rem 0; }
+    .mix-row .what { font-size: 0.92rem; }
+    .mix-row .what small { display: block; color: #777; font-size: 0.75rem; }
+    .mix-row input[type=range] { width: 100%; accent-color: #4a7c59; padding: 0; }
+    .mix-row .pct { text-align: right; font-variant-numeric: tabular-nums; color: #ccc; }
+    .mix-row.empty .what, .mix-row.empty .pct { color: #666; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.2rem; }
+    .chip { display: inline-flex; align-items: center; gap: 0.2rem; border: 1px solid #5a4a24; color: #f0c766; border-radius: 99px; padding: 0.2rem 0.3rem 0.2rem 0.75rem; font-size: 0.9rem; }
+    .chip button { background: none; color: #888; padding: 0 0.35rem; font-size: 1.05rem; }
+    .chip button:hover { color: #e08a7a; }
+
+    .rows { list-style: none; padding: 0; margin: 0.6rem 0 0; }
+    .rows li { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.2rem; border-top: 1px solid #262626; }
+    .thumb { width: 40px; height: 40px; flex: 0 0 auto; background: #222; border-radius: 3px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+    .info .name { font-size: 0.93rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .info .meta { font-size: 0.76rem; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .info .meta .tag { color: #9ab; }
+    .rows a.look { color: #888; font-size: 0.82rem; white-space: nowrap; }
+    .rows select { font-size: 0.85rem; padding: 0.25rem 0.4rem; border-color: #5a4a24; color: #f0c766; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        .mix-row { grid-template-columns: 7.2rem 1fr 2.8rem; gap: 0.5rem; }
+        .rows a.look { display: none; }
+    }
+</style>
+
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var state = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function status(text, isError) { $('status').textContent = text || ''; $('status').className = isError ? 'error' : ''; }
+    function api(url, options) {
+        return fetch(url, options).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/screensaver'; throw new Error('login'); }
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) throw new Error(body.error || 'Something went wrong');
+                return body;
+            });
+        });
+    }
+    function put(url, body) {
+        return api(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }
+    function failed(err) { if (err.message !== 'login') status(err.message, true); }
+
+    function load(body) {
+        state = body;
+        renderMix();
+        renderPickers();
+        renderList('picks', body.picks, pickControls);
+        renderList('reading', body.reading, function () { return ''; });
+        renderList('off', body.off, function (x) {
+            return '<button type="button" class="secondary small" data-on="' + x.kind + ':' + x.id + '">Put back on</button>';
+        });
+    }
+
+    // ---- The mix ----
+
+    function renderMix() {
+        $('mix').innerHTML = state.keys.map(function (k) {
+            var empty = !state.available[k];
+            return '<div class="mix-row' + (empty ? ' empty' : '') + '" data-key="' + k + '">' +
+                '<span class="what">' + esc(state.labels[k]) + (empty ? '<small>Nothing to show yet</small>' : '') + '</span>' +
+                '<input type="range" min="0" max="100" step="5" value="' + state.mix[k] + '" aria-label="' + esc(state.labels[k]) + '">' +
+                '<span class="pct"></span></div>';
+        }).join('');
+        percentages();
+    }
+
+    // Percentages of slides, counting only what has something to show
+    function percentages() {
+        var rows = Array.prototype.slice.call($('mix').querySelectorAll('.mix-row'));
+        var total = 0;
+        rows.forEach(function (r) { if (state.available[r.dataset.key]) total += +r.querySelector('input').value; });
+        rows.forEach(function (r) {
+            var v = +r.querySelector('input').value;
+            r.querySelector('.pct').textContent = state.available[r.dataset.key] && total ? Math.round(v * 100 / total) + '%' : '–';
+        });
+    }
+
+    $('mix').addEventListener('input', function () { $('mix-saved').textContent = ''; percentages(); });
+
+    $('save-mix').addEventListener('click', function () {
+        var values = {};
+        Array.prototype.forEach.call($('mix').querySelectorAll('.mix-row'), function (r) {
+            values[r.dataset.key] = +r.querySelector('input').value;
+        });
+        put('/admin/api/screensaver/mix', values).then(function (b) {
+            load(b);
+            status('');
+            $('mix-saved').textContent = 'Saved. The TV uses it from its next slide.';
+        }).catch(failed);
+    });
+
+    // ---- Who picks ----
+
+    function renderPickers() {
+        $('pickers').innerHTML = state.pickers.map(function (n, i) {
+            return '<span class="chip">★ ' + esc(n) + '<button type="button" data-drop="' + i + '" aria-label="Remove ' + esc(n) + '">×</button></span>';
+        }).join('') || '<span class="hint" style="margin: 0;">No names yet.</span>';
+    }
+
+    function savePickers(names) {
+        return put('/admin/api/screensaver/pickers', { names: names }).then(function (b) { load(b); status(''); }).catch(failed);
+    }
+
+    $('picker-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var name = $('picker-name').value.trim();
+        if (!name) return;
+        savePickers(state.pickers.concat([name])).then(function () { $('picker-name').value = ''; });
+    });
+
+    $('pickers').addEventListener('click', function (e) {
+        var i = e.target.dataset.drop;
+        if (i == null) return;
+        var name = state.pickers[+i];
+        var theirs = state.picks.filter(function (p) { return p.pick === name; }).length;
+        if (theirs && !confirm('Remove ' + name + '? Their ' + theirs + (theirs === 1 ? ' pick stays' : ' picks stay') +
+                ' on the TV under their name until you change ' + (theirs === 1 ? 'it' : 'them') + '.')) return;
+        savePickers(state.pickers.filter(function (n, j) { return j !== +i; }));
+    });
+
+    // ---- Lists ----
+
+    function pickControls(x) {
+        var names = state.pickers.indexOf(x.pick) === -1 ? state.pickers.concat([x.pick]) : state.pickers;
+        return '<select data-pick="' + x.kind + ':' + x.id + '" aria-label="Whose pick">' +
+            names.map(function (n) { return '<option' + (n === x.pick ? ' selected' : '') + ' value="' + esc(n) + '">★ ' + esc(n) + '</option>'; }).join('') +
+            '<option value="">Not a pick</option></select>';
+    }
+
+    function renderList(id, items, controls) {
+        $(id).innerHTML = items.map(function (x) {
+            return '<li><span class="thumb">' + (x.image ? '<img src="' + esc(x.image) + '" alt="" loading="lazy">' : '') + '</span>' +
+                '<span class="info"><span class="name">' + esc(x.name) + '</span>' +
+                '<span class="meta"><span class="tag">' + esc(x.shelf) + '</span>' + (x.meta ? ' · ' + esc(x.meta) : '') +
+                (x.on_shelf === false ? ' · hidden from its shelf too' : '') + '</span></span>' +
+                (x.preview ? '<a class="look" href="' + esc(x.preview) + '" target="_blank" rel="noopener">See it on the TV</a>' : '') +
+                controls(x) + '</li>';
+        }).join('');
+        $('no-' + id).hidden = items.length > 0;
+    }
+
+    function setItem(key, body) {
+        var parts = key.split(':');
+        body.kind = parts[0];
+        body.id = +parts[1];
+        return put('/admin/api/screensaver/item', body)
+            .then(function () { return api('/admin/api/screensaver'); })
+            .then(function (b) { load(b); status(''); }).catch(failed);
+    }
+
+    $('picks').addEventListener('change', function (e) {
+        if (e.target.dataset.pick) setItem(e.target.dataset.pick, { pick: e.target.value });
+    });
+    $('off').addEventListener('click', function (e) {
+        if (e.target.dataset.on) setItem(e.target.dataset.on, { on: true });
+    });
+
+    api('/admin/api/screensaver').then(load).catch(failed);
+})();
+</script>
+{% endblock %}

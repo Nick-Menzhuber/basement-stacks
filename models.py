@@ -371,3 +371,24 @@ class ShelfGroupTitle(db.Model):
     position = db.Column(db.Integer, nullable=False, default=0)
 
     group = db.relationship('ShelfGroup', backref=db.backref('placements', lazy=True, cascade='all, delete-orphan'))
+
+
+class ScreensaverExclusion(db.Model):
+    """Something that stays on its shelf but never comes up on the bar TV
+    screensaver. One table for every kind of thing ('release', 'artist', 'game',
+    'title', 'book'...), so a new shelf needs no new columns."""
+    __tablename__ = 'screensaver_exclusions'
+
+    kind = db.Column(db.String(20), primary_key=True)
+    item_id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, nullable=False)
+
+
+class StaffPick(db.Model):
+    """Something one of us wants featured on the screensaver, with whose pick it is."""
+    __tablename__ = 'staff_picks'
+
+    kind = db.Column(db.String(20), primary_key=True)
+    item_id = db.Column(db.Integer, primary_key=True)
+    picker = db.Column(db.String(40), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
