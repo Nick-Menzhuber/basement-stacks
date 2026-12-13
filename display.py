@@ -72,7 +72,7 @@ def release_payload(release):
 
 # Share of screensaver slots that go to the game shelf (when there are games)
 GAME_SHARE = 0.25
-# ...and to the movie shelf (when there are movies)
+# ...and to the Screening Room (when there are movies)
 MOVIE_SHARE = 0.2
 
 

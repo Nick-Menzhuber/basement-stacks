@@ -493,7 +493,7 @@ def display_game_preview(id):
 
 @app.route('/movies')
 def movie_shelf():
-    """The movie shelf: titles (not boxes), filtered and sorted in the browser."""
+    """The Screening Room: titles (not boxes), filtered and sorted in the browser."""
     import movies
     from models import Title, VideoItemTitle
     titles = (Title.query.filter(Title.hidden == False, Title.copies.any())

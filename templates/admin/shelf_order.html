@@ -4,7 +4,7 @@
 <p style="margin: 0 0 0.4rem;"><a href="/admin/movies" style="color: #888; font-size: 0.85rem;">← Movies &amp; TV</a></p>
 <h2 style="margin-top: 0;">Shelf order</h2>
 <p class="hint" style="margin-top: -0.4rem;">
-    On the Movie Shelf, a franchise's films sit together, in release order unless you change it here.
+    In the Screening Room, a franchise's films sit together, in release order unless you change it here.
     Put one in story order, or make a group that merges several franchises, like the MCU.
 </p>
 <p id="status" role="status"></p>
@@ -301,7 +301,7 @@
         $('save').disabled = true;
         api(edit.id ? '/admin/api/movies/groups/' + edit.id : '/admin/api/movies/groups',
             { method: edit.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-            .then(function (b) { status('Saved “' + body.name + '”. The Movie Shelf shows it in this order now.'); close(); load(b); })
+            .then(function (b) { status('Saved “' + body.name + '”. The Screening Room shows it in this order now.'); close(); load(b); })
             .catch(function (err) { if (err.message !== 'login') alert(err.message); })
             .then(function () { $('save').disabled = false; });
     });
