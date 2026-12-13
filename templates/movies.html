@@ -80,7 +80,8 @@
         }
 
         var SORTS = {
-            name: function (a, b) { return a.sort.localeCompare(b.sort) || (a.year || 0) - (b.year || 0); },
+            // Franchises together, in the order set in the admin tool (release order unless changed)
+            name: function (a, b) { return a.sort.localeCompare(b.sort) || a.rank - b.rank || (a.year || 0) - (b.year || 0); },
             newest: function (a, b) { return (b.year || 0) - (a.year || 0) || a.sort.localeCompare(b.sort); },
             oldest: function (a, b) { return (a.year || 9999) - (b.year || 9999) || a.sort.localeCompare(b.sort); },
             added: function (a, b) { return (b.added || '').localeCompare(a.added || ''); },

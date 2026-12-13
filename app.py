@@ -498,7 +498,8 @@ def movie_shelf():
     from models import Title, VideoItemTitle
     titles = (Title.query.filter(Title.hidden == False, Title.copies.any())
               .options(db.selectinload(Title.copies).joinedload(VideoItemTitle.item)).all())
-    cards = [movies.shelf_card(t) for t in titles]
+    order = movies.ShelfOrder()
+    cards = [movies.shelf_card(t, order) for t in titles]
     present = {f for c in cards for f in c['formats']}
     formats = [movies.FORMAT_SHORT[f] for f in movies.FORMATS if movies.FORMAT_SHORT[f] in present]
     return render_template('movies.html', titles=cards, formats=formats)

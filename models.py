@@ -336,3 +336,38 @@ class VideoItemTitle(db.Model):
     item = db.relationship('VideoItem', backref=db.backref(
         'contents', lazy=True, order_by='VideoItemTitle.position', cascade='all, delete-orphan'))
     title = db.relationship('Title', backref=db.backref('copies', lazy=True))
+
+
+class ShelfGroup(db.Model):
+    """A run of titles that shelve together in an order we choose: one TMDB
+    collection put in story order (Star Wars I-IX), or several merged into one
+    (the MCU). Collections nobody has customized need no group: they shelve
+    under their own name in release order."""
+    __tablename__ = 'shelf_groups'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+
+
+class ShelfGroupCollection(db.Model):
+    """A TMDB collection whose films all belong to a group, including ones added later."""
+    __tablename__ = 'shelf_group_collections'
+
+    collection_id = db.Column(db.Integer, primary_key=True)    # a collection is in one group at most
+    group_id = db.Column(db.Integer, db.ForeignKey('shelf_groups.id', ondelete='CASCADE'), nullable=False, index=True)
+    collection_name = db.Column(db.String(300), nullable=True)
+
+    group = db.relationship('ShelfGroup', backref=db.backref('collections', lazy=True, cascade='all, delete-orphan'))
+
+
+class ShelfGroupTitle(db.Model):
+    """A title's place in a group. Films from a group's collections that have no
+    place yet (newly added) go at the end, by year."""
+    __tablename__ = 'shelf_group_titles'
+
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id', ondelete='CASCADE'), primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey('shelf_groups.id', ondelete='CASCADE'), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+
+    group = db.relationship('ShelfGroup', backref=db.backref('placements', lazy=True, cascade='all, delete-orphan'))

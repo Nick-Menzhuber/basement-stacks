@@ -1,7 +1,8 @@
 {% extends "admin/base.html" %}
 
 {% block content %}
-<h2 style="margin-top: 0;">Movies &amp; TV <span id="count" class="count"></span></h2>
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Movies &amp; TV <span id="count" class="count"></span>
+    <a href="/admin/movies/shelf-order" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">Shelf order →</a></h2>
 
 <section class="panel">
     <form id="find-form" class="row" autocomplete="off">

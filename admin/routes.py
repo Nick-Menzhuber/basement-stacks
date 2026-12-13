@@ -714,3 +714,42 @@ def update_title(id):
         title.hidden = bool(data['hidden'])
     db.session.commit()
     return jsonify({'id': title.id, 'hidden': title.hidden})
+
+# Shelf order: franchises in story order, or merged (the MCU)
+from models import ShelfGroup
+
+
+@admin_bp.route('/movies/shelf-order')
+@login_required
+def shelf_order_admin():
+    return render_template('admin/shelf_order.html')
+
+@admin_bp.route('/api/movies/groups')
+@login_required
+def list_shelf_groups():
+    return jsonify(movie_lookup.groups_state())
+
+@admin_bp.route('/api/movies/groups', methods=['POST'])
+@login_required
+def add_shelf_group():
+    try:
+        group = movie_lookup.save_group(request.get_json(silent=True) or {})
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify(dict(movie_lookup.groups_state(), saved=group.id))
+
+@admin_bp.route('/api/movies/groups/<int:id>', methods=['PUT'])
+@login_required
+def update_shelf_group(id):
+    group = db.get_or_404(ShelfGroup, id)
+    try:
+        movie_lookup.save_group(request.get_json(silent=True) or {}, group=group)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify(dict(movie_lookup.groups_state(), saved=id))
+
+@admin_bp.route('/api/movies/groups/<int:id>', methods=['DELETE'])
+@login_required
+def delete_shelf_group(id):
+    movie_lookup.delete_group(db.get_or_404(ShelfGroup, id))
+    return jsonify(movie_lookup.groups_state())

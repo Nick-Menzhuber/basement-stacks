@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 
 import requests
 
-from models import db, Title, VideoItem, VideoItemTitle
+from models import (db, Title, VideoItem, VideoItemTitle, ShelfGroup, ShelfGroupCollection,
+                    ShelfGroupTitle)
 
 TMDB = 'https://api.themoviedb.org/3'
 IMAGES = 'https://image.tmdb.org/t/p'
@@ -444,17 +445,43 @@ def collection_sort_name(name):
     return sort_name(name)
 
 
-def shelf_sort(title):
-    """A-Z key: films in a TMDB collection shelve together under its name, like an
-    artist's records, and the page breaks ties by year (Star Wars, Empire, Jedi...)."""
-    if title.collection_name:
-        return collection_sort_name(title.collection_name)
-    return title.sort_name or sort_name(title.name)
+# Films with no place yet in a custom group go after the placed ones, by year
+UNPLACED = 100000
 
 
-def shelf_card(title):
+class ShelfOrder:
+    """Where each title shelves, for the A-Z sort: (key, rank). Loads the custom
+    groups once, so a whole shelf can be sorted without a query per title."""
+
+    def __init__(self):
+        self.groups = {g.id: g for g in ShelfGroup.query.all()}
+        self.by_collection = {c.collection_id: c.group_id for c in ShelfGroupCollection.query.all()}
+        self.placed = {p.title_id: (p.group_id, p.position) for p in ShelfGroupTitle.query.all()}
+
+    def group_of(self, title):
+        if title.id in self.placed:
+            return self.placed[title.id][0]
+        return self.by_collection.get(title.collection_id) if title.collection_id else None
+
+    def key(self, title):
+        group_id = self.group_of(title)
+        if group_id:
+            placed = self.placed.get(title.id)
+            rank = placed[1] if placed and placed[0] == group_id else UNPLACED + (title.year or 0)
+            return sort_name(self.groups[group_id].name), rank
+        if title.collection_name:     # untouched collections: release order
+            return collection_sort_name(title.collection_name), title.year or 0
+        return title.sort_name or sort_name(title.name), title.year or 0
+
+
+def shelf_sort(title, order=None):
+    return (order or ShelfOrder()).key(title)[0]
+
+
+def shelf_card(title, order=None):
     """A title as the shelf page and the TV show it: what we have it on, merged
-    across every item it's in."""
+    across every item it's in. Pass a ShelfOrder when building many cards."""
+    sort_key, rank = (order or ShelfOrder()).key(title)
     formats = sorted({c.item.format for c in title.copies if c.item.format}, key=_format_rank)
     seasons_all = any(not c.seasons for c in title.copies)
     seasons = set()
@@ -472,7 +499,7 @@ def shelf_card(title):
     added = max((c.item.date_added for c in title.copies), default=title.date_added)
     return {
         'id': title.id, 'kind': title.tmdb_type, 'tmdb_id': title.tmdb_id,
-        'name': title.name, 'sort': shelf_sort(title),
+        'name': title.name, 'sort': sort_key, 'rank': rank,
         'year': title.year, 'years': str(years) if years else None,
         'poster': image(title.poster_path, 'w342'),
         'formats': [FORMAT_SHORT.get(f, f) for f in formats],
@@ -519,3 +546,96 @@ def title_payload(title):
 def random_title():
     return (Title.query.filter(Title.hidden == False, Title.copies.any())
             .order_by(db.func.random()).first())
+
+
+# ---- Shelf groups (admin) ----
+
+def _brief(title):
+    return {'id': title.id, 'name': title.name, 'year': title.year,
+            'poster': image(title.poster_path, 'w154'), 'kind': title.tmdb_type,
+            'collection_id': title.collection_id, 'collection_name': title.collection_name}
+
+
+def default_group_name(collection_name):
+    name = re.sub(r'\s*\([^)]*\)', '', collection_name or '').strip()
+    return re.sub(r'\s+collection$', '', name, flags=re.I) or collection_name
+
+
+def groups_state():
+    """Everything the shelf-order page needs: custom groups in their order, the
+    collections still in release order, and every owned title (to add loose ones)."""
+    order = ShelfOrder()
+    owned = Title.query.filter(Title.copies.any()).all()
+    owned.sort(key=lambda t: order.key(t))
+    groups = []
+    for g in sorted(order.groups.values(), key=lambda g: sort_name(g.name)):
+        sources = {c.collection_id for c in g.collections}
+        titles = [dict(_brief(t), via_collection=t.collection_id in sources)
+                  for t in owned if order.group_of(t) == g.id]
+        groups.append({'id': g.id, 'name': g.name, 'titles': titles,
+                       'collections': [{'id': c.collection_id, 'name': c.collection_name}
+                                       for c in sorted(g.collections, key=lambda c: c.collection_name or '')]})
+    collections = {}
+    for t in owned:
+        if t.collection_id and order.group_of(t) is None:
+            c = collections.setdefault(t.collection_id, {'id': t.collection_id, 'name': t.collection_name,
+                                                         'group_name': default_group_name(t.collection_name),
+                                                         'titles': []})
+            c['titles'].append(_brief(t))
+    return {
+        'groups': groups,
+        'collections': sorted(collections.values(), key=lambda c: collection_sort_name(c['name'])),
+        'titles': [dict(_brief(t), group_id=order.group_of(t)) for t in owned],
+    }
+
+
+def save_group(data, group=None):
+    """{name, collections: [{id, name}], order: [title ids]} -> the group. A
+    collection or title already in another group moves to this one."""
+    name = (data.get('name') or '').strip()[:200]
+    if not name:
+        raise MovieError('Give the group a name')
+    collections = data.get('collections') or []
+    order = [int(t) for t in data.get('order') or []]
+    if not collections and not order:
+        raise MovieError('Put at least one film in the group')
+    if group is None:
+        group = ShelfGroup(name=name, created_at=_now())
+        db.session.add(group)
+        db.session.flush()
+    group.name = name
+    ShelfGroupCollection.query.filter_by(group_id=group.id).delete()
+    ShelfGroupTitle.query.filter_by(group_id=group.id).delete()
+    ids = [int(c['id']) for c in collections]
+    if ids:
+        ShelfGroupCollection.query.filter(ShelfGroupCollection.collection_id.in_(ids)).delete(synchronize_session=False)
+    if order:
+        ShelfGroupTitle.query.filter(ShelfGroupTitle.title_id.in_(order)).delete(synchronize_session=False)
+    for c in collections:
+        db.session.add(ShelfGroupCollection(group_id=group.id, collection_id=int(c['id']),
+                                            collection_name=(c.get('name') or '')[:300] or None))
+    seen = set()
+    for position, title_id in enumerate(order):
+        if title_id in seen or not db.session.get(Title, title_id):
+            continue
+        seen.add(title_id)
+        db.session.add(ShelfGroupTitle(group_id=group.id, title_id=title_id, position=position))
+    db.session.commit()
+    _drop_empty_groups()
+    return group
+
+
+def delete_group(group):
+    """Back to TMDB's collections, in release order."""
+    ShelfGroupCollection.query.filter_by(group_id=group.id).delete()
+    ShelfGroupTitle.query.filter_by(group_id=group.id).delete()
+    db.session.delete(group)
+    db.session.commit()
+
+
+def _drop_empty_groups():
+    """Moving everything out of a group leaves it empty: tidy it away."""
+    for g in ShelfGroup.query.all():
+        if not g.collections and not g.placements:
+            db.session.delete(g)
+    db.session.commit()
