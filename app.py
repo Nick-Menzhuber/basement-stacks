@@ -56,11 +56,13 @@ def clean_discogs_markup(text):
 @app.route('/')
 def welcome():
     releases = Release.query.join(Artist).order_by(Artist.sort_name, Release.release_year).limit(10).all()
-    from models import Game, Title
+    from models import Game, Title, VideoGame
     game_count = Game.query.filter(Game.hidden == False).count()
     movie_count = Title.query.filter(Title.hidden == False, Title.copies.any()).count()
+    videogame_count = VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any()).count()
     return render_template('index.html', releases=releases, format_counts=format_counts(),
-                           game_count=game_count, movie_count=movie_count)
+                           game_count=game_count, movie_count=movie_count,
+                           videogame_count=videogame_count)
 
 # How the header names each format, in the order it lists them
 FORMAT_COUNT_LABELS = [('Vinyl', 'LPs'), ('CD', 'CDs'), ('Cassette', 'tapes'), ('7"', '45s')]
@@ -505,6 +507,28 @@ def movie_shelf():
     present = {f for c in cards for f in c['formats']}
     formats = [movies.FORMAT_SHORT[f] for f in movies.FORMATS if movies.FORMAT_SHORT[f] in present]
     return render_template('movies.html', titles=cards, formats=formats)
+
+@app.route('/arcade')
+def arcade():
+    """The Arcade: one card per game per platform, filtered and sorted in the browser."""
+    import videogames
+    from models import VideoGame
+    games = (VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any())
+             .options(db.selectinload(VideoGame.copies)).all())
+    cards = videogames.shelf_cards(games)
+    present = {c['platform'] for c in cards}
+    platforms = [p['name'] for p in videogames.PLATFORMS if p['name'] in present]
+    return render_template('arcade.html', cards=cards, platforms=platforms,
+                           has_digital=any(c['digital'] for c in cards))
+
+@app.route('/display/videogame/<int:id>')
+def display_videogame_preview(id):
+    """Static preview of a video game in the TV layout."""
+    import screensaver, videogames
+    from models import VideoGame
+    game = db.get_or_404(VideoGame, id)
+    return render_template('display.html', live=False,
+                           preview=screensaver.with_pick('videogame', id, videogames.game_payload(game)))
 
 @app.route('/display/movie/<int:id>')
 def display_movie_preview(id):

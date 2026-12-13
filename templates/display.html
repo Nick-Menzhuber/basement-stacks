@@ -512,6 +512,28 @@
                 '<div class="brand">THE BASEMENT STACKS</div>';
         }
 
+        var JOYSTICK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">' +
+            '<rect x="3" y="15" width="18" height="6" rx="1.5"/><path d="M12 15V9"/>' +
+            '<circle cx="12" cy="6" r="3"/><circle cx="17" cy="18" r="0.9" fill="currentColor"/></svg>';
+
+        function videoGameHTML(game) {
+            var cover = game.cover_image_url || '';
+            var chips = (game.chips || []).map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('');
+            return '<div class="backdrop" style="background-image:url(\'' + esc(cover) + '\')"></div>' +
+                '<div class="layout">' +
+                    '<div class="cover-box"><img class="cover" src="' + esc(cover) + '" alt=""></div>' +
+                    '<div class="info">' +
+                        labelHTML(game, JOYSTICK_ICON, 'From the Arcade') +
+                        '<h1 class="title">' + esc(game.title) + '</h1>' +
+                        (game.artist ? '<h2 class="artist">' + esc(game.artist) + '</h2>' : '') +
+                        (game.meta ? '<p class="meta">' + esc(game.meta) + '</p>' : '') +
+                        '<div class="chips">' + chips + '</div>' +
+                        '<div class="tracklist"></div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="brand">THE BASEMENT STACKS<span class="rid">DATA FROM IGDB</span></div>';
+        }
+
         function photoHTML(photo) {
             var src = esc(photo.cover_image_url);
             return '<div class="backdrop" style="background-image:url(\'' + src + '\')"></div>' +
@@ -528,6 +550,7 @@
             if (release.kind === 'game') return gameHTML(release);
             if (release.kind === 'movie') return movieHTML(release);
             if (release.kind === 'book') return bookHTML(release);
+            if (release.kind === 'videogame') return videoGameHTML(release);
             var label = mode === 'idle' ? 'From the Stacks' : 'Now Playing';
             var pick = mode === 'idle' && release.pick;
             var meta = [];

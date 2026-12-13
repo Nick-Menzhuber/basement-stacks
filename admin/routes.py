@@ -757,6 +757,102 @@ def delete_shelf_group(id):
     return jsonify(movie_lookup.groups_state())
 
 
+
+# ---- The Arcade: video games ----
+import videogames as game_lookup
+from models import VideoGame, VideoGameCopy
+
+def _game_error(e, status=502):
+    db.session.rollback()
+    return jsonify({'error': str(e)}), status
+
+@admin_bp.route('/videogames')
+@login_required
+def videogames_admin():
+    return render_template('admin/videogames.html', platforms=game_lookup.PLATFORMS)
+
+@admin_bp.route('/api/videogames/copies')
+@login_required
+def list_game_copies():
+    copies = (VideoGameCopy.query.join(VideoGame).options(db.contains_eager(VideoGameCopy.game))
+              .order_by(VideoGame.sort_name, VideoGameCopy.platform_id).all())
+    locations = sorted({c.location for c in copies if c.location}, key=str.lower)
+    return jsonify({'copies': [game_lookup.copy_dict(c) for c in copies], 'locations': locations})
+
+@admin_bp.route('/api/videogames/search')
+@login_required
+def search_videogames():
+    platform = request.args.get('platform', type=int)
+    try:
+        return jsonify({'results': game_lookup.search(request.args.get('q', ''), platform)})
+    except game_lookup.GameError as e:
+        return _game_error(e)
+
+@admin_bp.route('/api/videogames/scan')
+@login_required
+def scan_videogame():
+    upc = movie_lookup.normalize_upc(request.args.get('upc', ''))
+    if not upc:
+        return jsonify({'error': "That barcode doesn't check out. Try again, or search by title."}), 400
+    try:
+        return jsonify(game_lookup.scan(upc))
+    except game_lookup.GameError as e:
+        return _game_error(e)
+
+@admin_bp.route('/api/videogames/details/<int:igdb_id>')
+@login_required
+def videogame_details(igdb_id):
+    """When a game is picked: its platforms (to offer first) and our copies of it."""
+    try:
+        details = game_lookup.fetch_details(igdb_id)
+    except game_lookup.GameError as e:
+        return _game_error(e)
+    details['cover'] = game_lookup.cover(details['cover_image_id'], 'cover_big')
+    details['copies'] = game_lookup.copies_of(igdb_id)
+    return jsonify(details)
+
+@admin_bp.route('/api/videogames/copies', methods=['POST'])
+@login_required
+def add_game_copy():
+    try:
+        copy = game_lookup.save_copy(request.get_json(silent=True) or {})
+    except game_lookup.GameError as e:
+        return _game_error(e, 400)
+    return jsonify({'copy': game_lookup.copy_dict(copy)})
+
+@admin_bp.route('/api/videogames/copies/<int:id>', methods=['PUT'])
+@login_required
+def update_game_copy(id):
+    copy = db.get_or_404(VideoGameCopy, id)
+    try:
+        copy = game_lookup.save_copy(request.get_json(silent=True) or {}, copy=copy)
+    except game_lookup.GameError as e:
+        return _game_error(e, 400)
+    return jsonify({'copy': game_lookup.copy_dict(copy)})
+
+@admin_bp.route('/api/videogames/copies/<int:id>', methods=['DELETE'])
+@login_required
+def delete_game_copy(id):
+    game_lookup.delete_copy(db.get_or_404(VideoGameCopy, id))
+    return jsonify({'ok': True})
+
+@admin_bp.route('/api/videogames/games/<int:id>', methods=['PATCH'])
+@login_required
+def update_videogame(id):
+    """Hide a game from the Arcade and the TV, or refresh it from IGDB."""
+    game = db.get_or_404(VideoGame, id)
+    data = request.get_json(silent=True) or {}
+    if 'hidden' in data:
+        game.hidden = bool(data['hidden'])
+    if data.get('refresh'):
+        try:
+            game_lookup.refresh_game(game)
+        except game_lookup.GameError as e:
+            return _game_error(e)
+    db.session.commit()
+    return jsonify({'game': game_lookup.game_dict(game)})
+
+
 # ---- Screensaver: what's on it, staff picks, and the mix ----
 import screensaver as tv_mix
 

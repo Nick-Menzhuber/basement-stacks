@@ -14,11 +14,12 @@
     <div id="header">
         <h1>Welcome to the Basement Stacks</h1>
         <p>What should we play?</p>
-        {% if format_counts or game_count or movie_count %}
+        {% if format_counts or game_count or movie_count or videogame_count %}
         <p id="collection-count">
             {%- for count, label in format_counts %}<span>{{ count }} {{ label }}</span>{% if not loop.last %} · {% endif %}{% endfor -%}
-            {%- if game_count %}{% if format_counts %} · {% endif %}<a href="/games" id="games-link">{{ game_count }} games →</a>{% endif -%}
+            {%- if game_count %}{% if format_counts %} · {% endif %}<a href="/games" id="games-link">{{ game_count }} board games →</a>{% endif -%}
             {%- if movie_count %}{% if format_counts or game_count %} · {% endif %}<a href="/movies" id="movies-link">{{ movie_count }} movies &amp; shows →</a>{% endif -%}
+            {%- if videogame_count %}{% if format_counts or game_count or movie_count %} · {% endif %}<a href="/arcade" id="arcade-link">{{ videogame_count }} video games →</a>{% endif -%}
         </p>
         {% endif %}
     </div>

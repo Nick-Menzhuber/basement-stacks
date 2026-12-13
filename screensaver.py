@@ -11,20 +11,22 @@ import random
 from datetime import datetime, timezone
 
 from models import (db, DisplaySetting, ScreensaverExclusion, StaffPick,
-                    Release, Artist, Game, Title, Book)
+                    Release, Artist, Game, Title, Book, VideoGame)
 
 # What can be switched off or picked. Artists can only be switched off: that
 # takes all their records off the TV.
-KINDS = ('release', 'artist', 'game', 'title', 'book')
-PICKABLE = ('release', 'game', 'title', 'book')
+KINDS = ('release', 'artist', 'game', 'title', 'book', 'videogame')
+PICKABLE = ('release', 'game', 'title', 'book', 'videogame')
 
 # The mix: relative weights, not percentages. A kind with nothing to show sits
 # out, and its share goes to the rest.
-MIX_KEYS = ('records', 'photos', 'games', 'movies', 'books', 'picks')
-DEFAULT_MIX = {'records': 35, 'photos': 20, 'games': 25, 'movies': 20, 'books': 10, 'picks': 10}
+MIX_KEYS = ('records', 'photos', 'games', 'movies', 'videogames', 'books', 'picks')
+DEFAULT_MIX = {'records': 35, 'photos': 20, 'games': 25, 'movies': 20, 'videogames': 15,
+               'books': 10, 'picks': 10}
 MIX_LABELS = {
     'records': 'Records', 'photos': 'Photos', 'games': 'Board games',
-    'movies': 'Movies & TV', 'books': 'Books I’m reading', 'picks': 'Staff picks',
+    'movies': 'Movies & TV', 'videogames': 'Video games', 'books': 'Books I’m reading',
+    'picks': 'Staff picks',
 }
 MAX_PICKERS = 12
 
@@ -166,7 +168,8 @@ def forget(kind, item_id):
 # ---- Finding things ----
 
 def _get(kind, item_id):
-    model = {'release': Release, 'artist': Artist, 'game': Game, 'title': Title, 'book': Book}[kind]
+    model = {'release': Release, 'artist': Artist, 'game': Game, 'title': Title, 'book': Book,
+             'videogame': VideoGame}[kind]
     return db.session.get(model, item_id)
 
 
@@ -179,7 +182,7 @@ def _showable(kind, item):
     if kind == 'release':
         artist = item.artist
         return not (artist and (artist.hidden or ('artist', artist.id) in _excluded_pairs()))
-    if kind == 'title':
+    if kind in ('title', 'videogame'):
         return bool(item.copies)
     return True
 
@@ -213,6 +216,14 @@ def random_title():
     off = excluded_ids('title')
     if off:
         query = query.filter(Title.id.notin_(off))
+    return query.order_by(db.func.random()).first()
+
+
+def random_videogame():
+    query = VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any())
+    off = excluded_ids('videogame')
+    if off:
+        query = query.filter(VideoGame.id.notin_(off))
     return query.order_by(db.func.random()).first()
 
 
@@ -276,6 +287,9 @@ def payload_for(kind, item):
         out = movies.title_payload(item)
     elif kind == 'book':
         out = book_payload(item)
+    elif kind == 'videogame':
+        import videogames
+        out = videogames.game_payload(item)
     else:
         return None
     return with_pick(kind, item.id, out)
@@ -310,6 +324,9 @@ def random_item():
         elif key == 'movies':
             item = random_title()
             found = item and payload_for('title', item)
+        elif key == 'videogames':
+            item = random_videogame()
+            found = item and payload_for('videogame', item)
         elif key == 'books':
             item = random_book()
             found = item and payload_for('book', item)
@@ -340,6 +357,10 @@ def _summary(kind, item):
         return {'name': item.name, 'meta': str(item.year or ''),
                 'image': movies.image(item.poster_path, 'w154'),
                 'shelf': 'Movie' if item.tmdb_type == 'movie' else 'TV'}
+    if kind == 'videogame':
+        import videogames
+        return {'name': item.name, 'meta': ', '.join(dict.fromkeys(videogames.platform_name(c.platform_id) for c in item.copies)),
+                'image': videogames.cover(item.cover_image_id, 'cover_small'), 'shelf': 'Video game'}
     if kind == 'book':
         return {'name': item.title, 'meta': item.authors or '',
                 'image': f'/admin/books/{item.id}/thumb.jpg?v={item.cover_version or 0}' if item.has_cover else None,
@@ -364,6 +385,7 @@ def admin_state():
         'records': random_release() is not None,
         'games': random_game() is not None,
         'movies': random_title() is not None,
+        'videogames': random_videogame() is not None,
         'books': bool(reading_now()),
         'picks': random_pick() is not None,
     }
@@ -384,5 +406,6 @@ def admin_state():
 
 
 def _preview(kind, item_id):
-    path = {'release': 'release', 'game': 'game', 'title': 'movie', 'book': 'book'}.get(kind)
+    path = {'release': 'release', 'game': 'game', 'title': 'movie', 'book': 'book',
+            'videogame': 'videogame'}.get(kind)
     return f'/display/{path}/{item_id}' if path else None

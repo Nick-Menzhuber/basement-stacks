@@ -1,0 +1,456 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Video games <span id="count" class="count"></span>
+    <a href="/arcade" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">The Arcade →</a></h2>
+
+<section class="panel">
+    <form id="find-form" class="row" autocomplete="off">
+        <input type="text" id="find" placeholder="Barcode, or a game's title" aria-label="Barcode or title">
+        <select id="find-platform" aria-label="Platform">
+            <option value="">Any platform</option>
+            {% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+        </select>
+        <button type="submit">Look up</button>
+        <button type="button" id="scan-button" class="secondary" title="Scan the barcode on the case">Scan</button>
+    </form>
+    <div id="scanner" hidden>
+        <div id="scanner-view"></div>
+        <p class="hint">Point the camera at the barcode on the back of the case.</p>
+        <button type="button" id="scan-cancel" class="secondary">Stop scanning</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="known" class="notice" hidden></div>
+    <ul id="results"></ul>
+</section>
+
+<section id="editor" class="panel" hidden>
+    <p id="product" class="hint" hidden></p>
+    <div class="game-head">
+        <span class="box"><img id="e-cover" alt=""></span>
+        <div class="info">
+            <span class="name" id="e-name"></span>
+            <span class="meta" id="e-meta"></span>
+            <div id="e-others" class="also"></div>
+        </div>
+    </div>
+    <div class="fields">
+        <label>Platform
+            <select id="f-platform"></select>
+        </label>
+        <label class="check"><input type="checkbox" id="f-digital"> Digital copy</label>
+        <label>Barcode <input id="f-upc" inputmode="numeric"></label>
+        <label>Where it lives <input id="f-location" list="locations" placeholder="e.g. Game shelf, top"></label>
+        <label class="wide">Notes <input id="f-notes" placeholder="e.g. Player's Choice, Dad's save file"></label>
+    </div>
+    <div id="game-extra" hidden>
+        <h3>The game</h3>
+        <span class="tvc" id="tvc-game" data-kind="videogame"></span>
+        <div class="row-links">
+            <button type="button" class="link" id="hide-game"></button>
+            <button type="button" class="link" id="refresh-game">Refresh from IGDB</button>
+        </div>
+    </div>
+    <div class="actions">
+        <button type="button" id="save-button">Add to the Arcade</button>
+        <button type="button" id="cancel-button" class="secondary">Cancel</button>
+        <button type="button" id="delete-button" class="danger" hidden>Delete</button>
+    </div>
+</section>
+<datalist id="locations"></datalist>
+
+<section>
+    <div class="search-bar">
+        <input type="text" id="filter" placeholder="Filter by name or platform..." autocomplete="off">
+    </div>
+    <ul id="copies"></ul>
+    <p id="empty" class="hint" hidden>Nothing in the Arcade yet. Scan a case or look up a game above.</p>
+</section>
+
+<style>
+    [hidden] { display: none !important; }
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+    .row { display: flex; gap: 0.5rem; }
+    .row input { flex: 1 1 0; min-width: 0; }
+    input, select, textarea {
+        padding: 0.55rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit; width: 100%;
+    }
+    .row input, .row select { width: auto; }
+    #find-platform { flex: 0 0 auto; max-width: 11rem; }
+    button {
+        padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem; white-space: nowrap;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.danger { background: #7c3a3a; margin-left: auto; }
+    button.link { background: none; color: #999; padding: 0.2rem 0; text-decoration: underline; font-size: 0.85rem; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.5rem 0 0; }
+    #status { margin: 0.75rem 0 0; color: #bbb; font-size: 0.9rem; }
+    #status:empty { display: none; }
+    #status.error { color: #e08a7a; }
+    .notice { background: #2b2614; border: 1px solid #5a4c1f; color: #e8d49a; border-radius: 6px; padding: 0.6rem 0.8rem; margin-top: 0.8rem; font-size: 0.9rem; }
+    .notice button.link { color: #e8d49a; font-size: 0.9rem; }
+    #product { margin: 0 0 0.8rem; color: #aaa; }
+
+    #scanner { margin-top: 0.9rem; }
+    #scanner-view { width: 100%; max-width: 420px; border-radius: 6px; overflow: hidden; background: #000; }
+    #scanner-view video { display: block; width: 100% !important; }
+
+    .game-head { display: flex; gap: 0.9rem; align-items: center; margin-bottom: 1rem; }
+    .game-head .box { width: 72px; height: 102px; flex: 0 0 auto; background: #262626; border-radius: 3px; overflow: hidden; }
+    .game-head .box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .game-head .name { font-size: 1.1rem; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; }
+    .fields label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: #999; }
+    .fields label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 0.95rem; color: #ccc; padding-top: 1.2rem; }
+    .fields label.check input { width: 18px; height: 18px; accent-color: #4a7c59; }
+    .fields .wide { grid-column: 1 / -1; }
+    #editor h3 { margin: 1.2rem 0 0.5rem; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.9rem; }
+    .row-links { display: flex; gap: 1.2rem; margin-top: 0.5rem; }
+
+    #results, #copies { list-style: none; padding: 0; margin: 0; }
+    #results { margin-top: 0.6rem; }
+    .entry { display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 0.25rem; border-top: 1px solid #262626; cursor: pointer; }
+    .entry:hover { background: #202020; }
+    .box-sm { width: 40px; height: 56px; flex: 0 0 auto; background: #262626; border-radius: 2px; overflow: hidden; }
+    .box-sm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 0.15rem; }
+    .info .name { font-size: 0.95rem; }
+    .info .meta { font-size: 0.78rem; color: #888; }
+    .also { font-size: 0.8rem; color: #d8b45a; }
+    .also button.link { color: #d8b45a; font-size: 0.8rem; }
+    .plats { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.15rem; }
+    .plat { font-size: 0.7rem; color: #9ab; border: 1px solid #3a4a4f; border-radius: 3px; padding: 0 0.3rem; }
+    .plat.match { color: #cfe; border-color: #4a7c59; }
+    .fmt { width: 22px; height: 22px; image-rendering: pixelated; flex: 0 0 auto; background: #2a2a2a; border-radius: 3px; padding: 2px; }
+    .hidden-game .name { color: #777; text-decoration: line-through; }
+    .actions { display: flex; gap: 0.5rem; margin-top: 1.1rem; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        #find-form { flex-wrap: wrap; }
+        #find { flex: 1 1 100%; }
+        #find-platform { flex: 1 1 auto; max-width: none; }
+        .fields { grid-template-columns: 1fr; }
+        .fields label.check { padding-top: 0; }
+    }
+</style>
+
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var PLATFORMS = {{ platforms | tojson }};
+    var copies = [];
+    var current = null;     // {copy: id or null, igdb_id, game_id, name, year, developer, cover, platforms: [ids], hidden}
+    var scanner = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function status(text, isError) { $('status').textContent = text || ''; $('status').className = isError ? 'error' : ''; }
+    function api(url, options) {
+        return fetch(url, options).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/videogames'; throw new Error('login'); }
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) throw new Error(body.error || 'Something went wrong');
+                return body;
+            });
+        });
+    }
+    function json(method, body) {
+        return { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    }
+    function boxHTML(url) { return '<span class="box-sm">' + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy">' : '') + '</span>'; }
+    function platformName(id) { var p = PLATFORMS.filter(function (x) { return x.id === +id; })[0]; return p ? p.name : 'Other'; }
+    function failed(err) { if (err.message !== 'login') status(err.message, true); }
+
+    // ---- The list ----
+
+    function load() {
+        return api('/admin/api/videogames/copies').then(function (body) {
+            copies = body.copies;
+            $('locations').innerHTML = body.locations.map(function (l) { return '<option value="' + esc(l) + '">'; }).join('');
+            renderCopies();
+        });
+    }
+
+    function renderCopies() {
+        var q = $('filter').value.trim().toLowerCase();
+        var games = {};
+        copies.forEach(function (c) { games[c.game.id] = 1; });
+        var n = Object.keys(games).length;
+        $('count').textContent = n ? n + (n === 1 ? ' game' : ' games') : '';
+        var shown = copies.filter(function (c) {
+            return !q || (c.game.name + ' ' + c.platform + (c.digital ? ' digital' : '')).toLowerCase().indexOf(q) !== -1;
+        });
+        $('copies').innerHTML = shown.map(function (c) {
+            var meta = [c.platform + (c.digital ? ' · Digital' : ''), c.game.year, c.location].filter(Boolean).join(' · ');
+            return '<li class="entry' + (c.game.hidden ? ' hidden-game' : '') + '" data-id="' + c.id + '">' + boxHTML(c.game.cover) +
+                '<span class="info"><span class="name">' + esc(c.game.name) + '</span><span class="meta">' + esc(meta) + '</span></span>' +
+                '<img class="fmt" src="' + esc(c.icon) + '" alt="" title="' + esc(c.digital ? 'Digital' : c.platform) + '"></li>';
+        }).join('');
+        $('empty').hidden = copies.length > 0;
+    }
+
+    $('filter').addEventListener('input', renderCopies);
+    $('copies').addEventListener('click', function (e) {
+        var li = e.target.closest('.entry');
+        if (li) openCopy(+li.dataset.id);
+    });
+
+    // ---- Finding a game ----
+
+    function isBarcode(text) { return /^[\d\s-]{11,16}$/.test(text) && text.replace(/\D/g, '').length >= 12; }
+
+    function showResults(results, platformId) {
+        $('results').innerHTML = results.map(function (r) {
+            var plats = r.platforms.map(function (p) {
+                return '<span class="plat' + (+platformId === p.id ? ' match' : '') + '">' + esc(p.name) + '</span>';
+            }).join('');
+            return '<li class="entry" data-igdb="' + r.igdb_id + '">' + boxHTML(r.cover) +
+                '<span class="info"><span class="name">' + esc(r.name) + '</span><span class="meta">' + esc(r.year || '') + '</span>' +
+                '<span class="plats">' + plats + '</span></span></li>';
+        }).join('');
+        $('results').dataset.platform = platformId || '';
+    }
+
+    function find(text) {
+        text = text.trim();
+        if (!text) return;
+        $('known').hidden = true;
+        $('results').innerHTML = '';
+        closeEditor();
+        var platform = $('find-platform').value;
+        if (isBarcode(text)) {
+            status('Looking up the barcode...');
+            api('/admin/api/videogames/scan?upc=' + encodeURIComponent(text)).then(function (r) {
+                if (r.known.length) {
+                    status('');
+                    $('known').hidden = false;
+                    $('known').innerHTML = 'Already in the Arcade: ' + r.known.map(function (k) {
+                        return '<button type="button" class="link" data-open="' + k.id + '">' + esc(k.game.name) + ' (' + esc(k.platform) + ')</button>';
+                    }).join(', ') + '.';
+                    return;
+                }
+                if (r.error) { status(r.error, true); $('find').value = ''; $('find').focus(); return; }
+                var read = r.read || {};
+                pendingScan = { upc: r.upc, product: r.product, platform_id: read.platform_id };
+                if (read.platform_id) $('find-platform').value = read.platform_id;
+                if (!r.results.length) { status('Nothing on IGDB for “' + (read.query || r.product) + '”. Try the title.', true); return; }
+                status('The barcode says “' + r.product + '”. Which one is it?');
+                showResults(r.results, read.platform_id);
+                // One game that plainly matches: open it, so the common case is scan, then save
+                var top = r.results[0];
+                if (r.results.length === 1 || simple(top.name) === simple(read.query)) pick(top.igdb_id);
+            }).catch(failed);
+            return;
+        }
+        pendingScan = null;
+        status('Searching IGDB...');
+        api('/admin/api/videogames/search?q=' + encodeURIComponent(text) + (platform ? '&platform=' + platform : '')).then(function (r) {
+            status(r.results.length ? '' : 'Nothing found' + (platform ? ' on ' + platformName(platform) + '. Try Any platform?' : '.'), !r.results.length);
+            showResults(r.results, platform);
+        }).catch(failed);
+    }
+    var pendingScan = null;
+    function simple(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+
+    $('find-form').addEventListener('submit', function (e) { e.preventDefault(); find($('find').value); });
+    $('known').addEventListener('click', function (e) {
+        if (e.target.dataset.open) { $('known').hidden = true; openCopy(+e.target.dataset.open); }
+    });
+    $('results').addEventListener('click', function (e) {
+        var li = e.target.closest('.entry');
+        if (li) pick(+li.dataset.igdb);
+    });
+
+    // A search result picked: a new copy of that game
+    function pick(igdbId) {
+        status('Getting the game from IGDB...');
+        api('/admin/api/videogames/details/' + igdbId).then(function (d) {
+            status('');
+            var want = +($('results').dataset.platform || (pendingScan && pendingScan.platform_id) || 0);
+            var platform = d.platforms.indexOf(want) !== -1 ? want : (want || (d.platforms.length === 1 ? d.platforms[0] : ''));
+            openEditor({
+                copy: null, igdb_id: d.igdb_id, name: d.name, year: d.year, developer: d.developer,
+                cover: d.cover, platforms: d.platforms, others: d.copies,
+                platform_id: platform, digital: false, upc: pendingScan ? pendingScan.upc : '',
+                product: pendingScan ? pendingScan.product : null, location: '', notes: ''
+            });
+        }).catch(failed);
+    }
+
+    // ---- The editor ----
+
+    function platformOptions(gamePlatforms, selected) {
+        var mine = PLATFORMS.filter(function (p) { return gamePlatforms.indexOf(p.id) !== -1; });
+        var rest = PLATFORMS.filter(function (p) { return gamePlatforms.indexOf(p.id) === -1; });
+        function opts(list) {
+            return list.map(function (p) { return '<option value="' + p.id + '"' + (+selected === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+        }
+        return '<option value="">Pick one</option>' +
+            (mine.length ? '<optgroup label="This game is on">' + opts(mine) + '</optgroup><optgroup label="Everything else">' + opts(rest) + '</optgroup>' : opts(rest));
+    }
+
+    function openEditor(c) {
+        current = c;
+        $('e-cover').src = c.cover || '';
+        $('e-cover').hidden = !c.cover;
+        $('e-name').textContent = c.name;
+        $('e-meta').textContent = [c.year, c.developer].filter(Boolean).join(' · ');
+        var others = (c.others || []).filter(function (o) { return o.id !== c.copy; });
+        $('e-others').innerHTML = others.length ? 'Already in the Arcade on ' + others.map(function (o) {
+            return '<button type="button" class="link" data-open="' + o.id + '">' + esc(o.platform) + (o.digital ? ' (digital)' : '') + '</button>';
+        }).join(', ') + '.' : '';
+        $('f-platform').innerHTML = platformOptions(c.platforms || [], c.platform_id);
+        $('f-digital').checked = !!c.digital;
+        $('f-upc').value = c.upc || '';
+        $('f-location').value = c.location || '';
+        $('f-notes').value = c.notes || '';
+        $('product').hidden = !c.product;
+        $('product').textContent = c.product ? 'Barcode listing: ' + c.product : '';
+        $('save-button').textContent = c.copy ? 'Save changes' : 'Add to the Arcade';
+        $('delete-button').hidden = !c.copy;
+        $('game-extra').hidden = !c.game_id;
+        if (c.game_id) {
+            $('tvc-game').dataset.id = c.game_id;
+            $('hide-game').textContent = c.hidden ? 'Show this game in the Arcade' : 'Hide this game from the Arcade and the TV';
+        }
+        $('editor').hidden = false;
+        $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!c.platform_id) $('f-platform').focus();
+    }
+
+    function closeEditor() { current = null; $('editor').hidden = true; }
+
+    $('e-others').addEventListener('click', function (e) { if (e.target.dataset.open) openCopy(+e.target.dataset.open); });
+
+    function openCopy(id) {
+        var c = copies.filter(function (x) { return x.id === id; })[0];
+        if (!c) return;
+        $('results').innerHTML = '';
+        status('');
+        var others = copies.filter(function (x) { return x.game.id === c.game.id; })
+            .map(function (x) { return { id: x.id, platform: x.platform, digital: x.digital }; });
+        openEditor({
+            copy: c.id, game_id: c.game.id, igdb_id: c.game.igdb_id, name: c.game.name, year: c.game.year,
+            developer: c.game.developer, cover: c.game.cover, hidden: c.game.hidden,
+            platforms: [c.platform_id], others: others,
+            platform_id: c.platform_id, digital: c.digital, upc: c.upc, location: c.location, notes: c.notes
+        });
+    }
+
+    $('save-button').addEventListener('click', function () {
+        if (!$('f-platform').value) { alert('Which platform is it on?'); $('f-platform').focus(); return; }
+        var body = {
+            igdb_id: current.igdb_id, platform_id: +$('f-platform').value, digital: $('f-digital').checked,
+            upc: $('f-upc').value.trim(), location: $('f-location').value.trim(), notes: $('f-notes').value.trim()
+        };
+        var name = current.name, isNew = !current.copy;
+        $('save-button').disabled = true;
+        api(current.copy ? '/admin/api/videogames/copies/' + current.copy : '/admin/api/videogames/copies',
+            json(current.copy ? 'PUT' : 'POST', body))
+            .then(function () {
+                status((isNew ? 'Added “' : 'Saved “') + name + '” (' + platformName(body.platform_id) + (body.digital ? ', digital' : '') + ').');
+                closeEditor();
+                $('results').innerHTML = '';
+                $('find').value = '';
+                pendingScan = null;
+                return load();
+            })
+            .catch(function (err) { if (err.message !== 'login') alert(err.message); })
+            .then(function () { $('save-button').disabled = false; });
+    });
+
+    $('cancel-button').addEventListener('click', function () { closeEditor(); status(''); });
+
+    $('delete-button').addEventListener('click', function () {
+        var c = current;
+        if (!confirm('Delete your ' + platformName(c.platform_id) + ' copy of “' + c.name + '”?')) return;
+        api('/admin/api/videogames/copies/' + c.copy, { method: 'DELETE' }).then(function () {
+            status('Deleted the ' + platformName(c.platform_id) + ' copy of “' + c.name + '”.');
+            closeEditor();
+            load();
+        }).catch(failed);
+    });
+
+    $('hide-game').addEventListener('click', function () {
+        var c = current, hidden = !c.hidden;
+        api('/admin/api/videogames/games/' + c.game_id, json('PATCH', { hidden: hidden })).then(function () {
+            c.hidden = hidden;
+            $('hide-game').textContent = hidden ? 'Show this game in the Arcade' : 'Hide this game from the Arcade and the TV';
+            status(hidden ? '“' + c.name + '” is hidden from the Arcade and the TV.' : '“' + c.name + '” is back in the Arcade.');
+            load();
+        }).catch(failed);
+    });
+
+    $('refresh-game').addEventListener('click', function () {
+        var c = current;
+        status('Refreshing from IGDB...');
+        api('/admin/api/videogames/games/' + c.game_id, json('PATCH', { refresh: true })).then(function (b) {
+            status('Refreshed “' + b.game.name + '”.');
+            $('e-name').textContent = b.game.name;
+            return load();
+        }).catch(failed);
+    });
+
+    // ---- Barcode scanning ----
+
+    function loadScanner() {
+        if (window.Html5Qrcode) return Promise.resolve();
+        return new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = '/static/vendor/html5-qrcode-2.3.9.min.js';
+            s.onload = resolve;
+            s.onerror = function () { reject(new Error("Couldn't load the scanner")); };
+            document.head.appendChild(s);
+        });
+    }
+
+    function stopScanner() {
+        $('scanner').hidden = true;
+        if (!scanner) return Promise.resolve();
+        var s = scanner;
+        scanner = null;
+        return s.stop().catch(function () {}).then(function () { s.clear(); });
+    }
+
+    $('scan-button').addEventListener('click', function () {
+        if (scanner) return;
+        status('Starting the camera...');
+        loadScanner().then(function () {
+            $('scanner').hidden = false;
+            scanner = new Html5Qrcode('scanner-view', {
+                formatsToSupport: [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.UPC_E],
+                experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+                verbose: false
+            });
+            return scanner.start({ facingMode: 'environment' },
+                { fps: 10, qrbox: function (w, h) { return { width: Math.min(300, w * 0.85), height: Math.min(150, h * 0.5) }; } },
+                function (text) {
+                    stopScanner();
+                    if (navigator.vibrate) navigator.vibrate(60);
+                    $('find').value = text;
+                    find(text);
+                },
+                function () {});
+        }).then(function () { if (scanner) status(''); }).catch(function (e) {
+            stopScanner();
+            var msg = String(e && (e.message || e) || '');
+            status(/permission|notallowed/i.test(msg)
+                ? 'The camera is blocked. Allow camera access for this site in your browser settings, or type the barcode.'
+                : "Couldn't start the camera. Type the barcode or the title instead.", true);
+        });
+    });
+    $('scan-cancel').addEventListener('click', function () { stopScanner(); status(''); });
+
+    load();
+})();
+</script>
+<script src="/static/screensaver-controls.js"></script>
+{% endblock %}

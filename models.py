@@ -392,3 +392,43 @@ class StaffPick(db.Model):
     item_id = db.Column(db.Integer, primary_key=True)
     picker = db.Column(db.String(40), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False)
+
+
+class VideoGame(db.Model):
+    """A video game, looked up on IGDB. The shelf shows one card per game per
+    platform, from the copies: like an album on vinyl and on CD."""
+    __tablename__ = 'video_games'
+
+    id = db.Column(db.Integer, primary_key=True)
+    igdb_id = db.Column(db.Integer, unique=True, nullable=False)
+    slug = db.Column(db.String(300), nullable=True)
+    name = db.Column(db.String(300), nullable=False)
+    sort_name = db.Column(db.String(300), nullable=True)
+    year = db.Column(db.Integer, nullable=True)
+    summary = db.Column(db.Text, nullable=True)
+    cover_image_id = db.Column(db.String(50), nullable=True)
+    genres = db.Column(db.String(300), nullable=True)
+    developer = db.Column(db.String(300), nullable=True)
+    publisher = db.Column(db.String(300), nullable=True)
+    franchise = db.Column(db.String(300), nullable=True)
+    max_players = db.Column(db.Integer, nullable=True)        # on one console
+    hidden = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    date_added = db.Column(db.DateTime, nullable=False)
+    updated_at = db.Column(db.DateTime, nullable=True)
+
+
+class VideoGameCopy(db.Model):
+    """A copy we have: the game, on which platform, and whether it's digital."""
+    __tablename__ = 'video_game_copies'
+
+    id = db.Column(db.Integer, primary_key=True)
+    game_id = db.Column(db.Integer, db.ForeignKey('video_games.id', ondelete='CASCADE'), nullable=False, index=True)
+    platform_id = db.Column(db.Integer, nullable=False)       # IGDB's platform id
+    digital = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    upc = db.Column(db.String(14), nullable=True, index=True)
+    location = db.Column(db.String(200), nullable=True)
+    notes = db.Column(db.Text, nullable=True)
+    date_added = db.Column(db.DateTime, nullable=False)
+
+    game = db.relationship('VideoGame', backref=db.backref(
+        'copies', lazy=True, cascade='all, delete-orphan', order_by='VideoGameCopy.id'))
