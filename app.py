@@ -32,6 +32,15 @@ with app.app_context():
 
 from admin import admin_bp
 app.register_blueprint(admin_bp)
+
+
+# The watch log keeps itself current (Trakt, TMDB) in the background. Started
+# by the first request, so scripts that import the app don't start it.
+@app.before_request
+def _start_autosync():
+    if os.environ.get('AUTOSYNC', '1') != '0':
+        import autosync
+        autosync.start(app)
     
 
 def normalize_search(text):
@@ -516,10 +525,18 @@ def movie_shelf():
                  'season': nxt[0] if nxt else None, 'owned': bool(t.copies),
                  'url': f'https://www.themoviedb.org/tv/{t.tmdb_id}'}
                 for t, nxt in watchlog.now_watching()]
+    back, unfinished = watchlog.show_rows()
+
+    def row(title, nxt):
+        return {'id': title.id, 'name': title.name, 'poster': movies.image(title.poster_path, 'w342'),
+                'next': nxt, 'owned': bool(title.copies),
+                'url': f'https://www.themoviedb.org/tv/{title.tmdb_id}'}
+    back = [row(t, n) for t, n in back]
+    unfinished = [row(t, n) for t, n in unfinished]
     watched = watchlog.public_watched()
     wanted = watchlog.public_watchlist()
     return render_template('movies.html', titles=cards, formats=formats, watching=watching,
-                           watched=watched, wanted=wanted)
+                           watched=watched, wanted=wanted, back=back, unfinished=unfinished)
 
 @app.route('/arcade')
 def arcade():

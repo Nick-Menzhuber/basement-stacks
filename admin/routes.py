@@ -1009,6 +1009,7 @@ def watching_show(id):
     if title.tmdb_type != 'tv':
         return _watch_error('Not a show')
     out = dict(watchlog.brief(title), **watchlog.progress(title, _who()))
+    out['stopped'] = title.id in watchlog.stopped_shows()
     db.session.commit()
     return jsonify(out)
 
@@ -1160,3 +1161,12 @@ def watching_catch_up_save():
     except movie_lookup.MovieError as e:
         return _watch_error(e, 502)
     return jsonify({'marked': done})
+
+@admin_bp.route('/api/watching/show/<int:id>/stop', methods=['POST'])
+@login_required
+def watching_stop(id):
+    """Stopped watching (or not): off Up next and the site's to-finish row
+    until someone watches it again."""
+    title = db.get_or_404(Title, id)
+    watchlog.set_stopped(title, bool((request.get_json(silent=True) or {}).get('stopped', True)))
+    return jsonify({'stopped': title.id in watchlog.stopped_shows()})

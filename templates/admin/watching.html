@@ -59,6 +59,7 @@
             <div class="show-actions">
                 <button type="button" id="s-next"></button>
                 <button type="button" class="secondary" id="s-all">Mark everything watched</button>
+                <button type="button" class="link" id="s-stop"></button>
             </div>
         </div>
         <button type="button" class="link close" id="s-close" aria-label="Close">Close</button>
@@ -295,7 +296,8 @@
             return '<li class="entry open" data-show="' + t.id + '">' + poster(t) +
                 '<div class="info"><span class="name">' + esc(t.name) + '</span>' +
                 '<span class="meta">Next: ' + ep(t.next[0], t.next[1]) + '</span></div>' +
-                '<div class="acts"><button type="button" class="small" data-next="' + t.id + '" data-s="' + t.next[0] + '" data-e="' + t.next[1] + '">✓ ' + ep(t.next[0], t.next[1]) + '</button></div></li>';
+                '<div class="acts"><button type="button" class="small" data-next="' + t.id + '" data-s="' + t.next[0] + '" data-e="' + t.next[1] + '">✓ ' + ep(t.next[0], t.next[1]) + '</button>' +
+                '<button type="button" class="x" title="Stopped watching" data-stop="' + t.id + '">×</button></div></li>';
         }).join('');
         $('up-next-empty').hidden = S.up_next.length > 0;
     }
@@ -448,6 +450,8 @@
             if (d.next) $('s-next').textContent = '✓ Watched ' + ep(d.next[0], d.next[1]);
             $('s-next').disabled = false;
             $('s-all').hidden = !d.total || d.seen >= d.total;
+            $('s-stop').textContent = d.stopped ? 'Stopped watching. Undo' : 'Stopped watching';
+            $('s-stop').hidden = !d.stopped && !d.next;
             var open = {};
             $('s-seasons').querySelectorAll('.season.expanded').forEach(function (li) { open[li.dataset.season] = true; });
             $('s-seasons').innerHTML = d.seasons.map(function (s) {
@@ -504,6 +508,17 @@
                 .then(function () { return refresh().then(function () { return showPanel(openShow); }); });
         done.catch(function (err) { box.checked = !box.checked; box.disabled = false; status($('status'), err.message, true); });
     });
+    function stopShow(id, stopped, name) {
+        return api('POST', '/admin/api/watching/show/' + id + '/stop', { stopped: stopped }).then(function () {
+            status($('status'), stopped ? 'Stopped watching “' + name + '”: off Up next and the site’s Still to finish row. Watching it again brings it back.' : 'Back on “' + name + '”.');
+            return refresh().then(function () { if (openShow === id) showPanel(id); });
+        }).catch(function (e) { status($('status'), e.message, true); });
+    }
+    $('s-stop').addEventListener('click', function () {
+        var d = $('show')._data;
+        stopShow(openShow, !d.stopped, d.name);
+    });
+
     $('s-next').addEventListener('click', function () {
         var n = $('show')._data.next;
         logWatch({ title_id: openShow, episode: n }, $('s-next'));
@@ -515,6 +530,13 @@
 
     // ---- Up next, watchlist, history ----
     $('up-next').addEventListener('click', function (e) {
+        var stop = e.target.closest('[data-stop]');
+        if (stop) {
+            e.stopPropagation();
+            var name = stop.closest('.entry').querySelector('.name').textContent;
+            if (confirm('Stopped watching “' + name + '”? It comes off Up next until you watch it again.')) stopShow(+stop.dataset.stop, true, name);
+            return;
+        }
         var b = e.target.closest('[data-next]');
         if (b) { e.stopPropagation(); logWatch({ title_id: +b.dataset.next, episode: [+b.dataset.s, +b.dataset.e] }, b); return; }
         var row = e.target.closest('[data-show]');

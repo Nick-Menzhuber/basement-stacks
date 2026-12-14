@@ -185,6 +185,11 @@ def log(data):
         else:
             raise WatchError('Which episode or season?')
 
+    # Watching it again: not stopped any more
+    if title.tmdb_type == 'tv' and title.id in stopped_shows():
+        found = stopped_shows()
+        found.pop(title.id, None)
+        _save_setting('stopped_shows', {str(k): v for k, v in found.items()})
     # Watched it: off the watchlist (a show only once it's all caught up)
     entry = WatchlistEntry.query.filter_by(title_id=title.id, viewer=who).first()
     if entry and (title.tmdb_type == 'movie' or not next_episode(title, who)):
@@ -264,6 +269,7 @@ def up_next(who):
     recent = _recent_titles('tv', UP_NEXT_DAYS, who)
     titles = Title.query.filter(Title.id.in_(recent)).options(db.selectinload(Title.tv_seasons)).all() if recent else []
     titles.sort(key=lambda t: recent[t.id], reverse=True)
+    stopped = stopped_shows()
     out = []
     budget = 8      # TMDB refreshes per page load; the rest catch up next time
     for t in titles:
@@ -271,7 +277,7 @@ def up_next(who):
         refresh = budget > 0 and (stale or not t.tv_seasons)
         budget -= refresh
         nxt = next_episode(t, who, refresh=refresh)
-        if nxt:
+        if nxt and not is_stopped(t.id, recent[t.id], stopped):
             out.append((recent[t.id], t, nxt))
     db.session.commit()       # season refreshes
     out.sort(key=lambda r: r[0], reverse=True)
@@ -286,8 +292,11 @@ def now_watching():
     if not recent:
         return []
     titles = Title.query.filter(Title.id.in_(recent), Title.hidden == False).all()
+    stopped = stopped_shows()
     out = []
     for t in titles:
+        if is_stopped(t.id, recent[t.id], stopped):
+            continue
         everyone = {(s, e) for s, e in db.session.query(Watch.season, Watch.episode)
                     .filter(Watch.title_id == t.id, Watch.season.isnot(None))}
         nxt = next_episode(t, None, everyone, refresh=False)
@@ -505,4 +514,99 @@ def catch_up(who, title_ids):
             done += 1
         except WatchError:
             db.session.rollback()
+    return done
+
+
+
+# ---- Shows we've stopped watching ----
+# {title_id: when}. A show counts as stopped until someone watches it again.
+
+def stopped_shows():
+    found = _setting('stopped_shows')
+    return {int(k): v for k, v in found.items()} if isinstance(found, dict) else {}
+
+
+def is_stopped(title_id, last_watch, stopped=None):
+    when = (stopped if stopped is not None else stopped_shows()).get(title_id)
+    return bool(when) and (last_watch is None or last_watch.isoformat() <= when)
+
+
+def set_stopped(title, stopped):
+    found = stopped_shows()
+    if stopped:
+        found[title.id] = _now().isoformat()
+    else:
+        found.pop(title.id, None)
+    _save_setting('stopped_shows', {str(k): v for k, v in found.items()})
+    db.session.commit()
+
+
+# ---- The Watched tab's rows: new episodes, and shows to finish ----
+
+# A season that premiered longer ago than this isn't news any more
+NEW_SEASON_DAYS = 365
+FINISH_LIMIT = 24
+
+
+def show_rows():
+    """Two lists of (title, next episode) for the Watched tab, after Now
+    watching: shows with a season that premiered since anyone last watched
+    (they're back!), and shows partway through that nobody's touched in a
+    month. Stopped shows are left out of both."""
+    when = db.func.coalesce(Watch.watched_at, Watch.created_at)
+    last = dict(db.session.query(Watch.title_id, db.func.max(when))
+                .join(Title, Title.id == Watch.title_id)
+                .filter(Title.tmdb_type == 'tv', Title.hidden == False)
+                .group_by(Watch.title_id).all())
+    if not last:
+        return [], []
+    watching = {t.id for t, _ in now_watching()}
+    stopped = stopped_shows()
+    ids = [tid for tid in last if tid not in watching and not is_stopped(tid, last[tid], stopped)]
+    titles = Title.query.filter(Title.id.in_(ids)).options(db.selectinload(Title.tv_seasons)).all() if ids else []
+    seen_eps = {}
+    for tid, sn, e in (db.session.query(Watch.title_id, Watch.season, Watch.episode)
+                       .filter(Watch.title_id.in_(ids), Watch.season.isnot(None)).distinct()):
+        seen_eps.setdefault(tid, set()).add((sn, e))
+    back, unfinished = [], []
+    recent_season = (_now() - timedelta(days=NEW_SEASON_DAYS)).date()
+    for t in titles:
+        nxt = next_episode(t, None, seen_eps.get(t.id, set()), refresh=False)
+        if not nxt:
+            continue
+        season = next((x for x in t.tv_seasons if x.season == nxt[0]), None)
+        premiered = season.air_date if season else None
+        if (nxt[1] == 1 and premiered and premiered >= recent_season
+                and premiered > last[t.id].date()):
+            back.append((premiered, t, nxt))
+        else:
+            unfinished.append((last[t.id], t, nxt))
+    back.sort(key=lambda r: r[0], reverse=True)
+    unfinished.sort(key=lambda r: r[0], reverse=True)
+    return [(t, n) for _, t, n in back], [(t, n) for _, t, n in unfinished[:FINISH_LIMIT]]
+
+
+# ---- Keeping running shows' episode lists fresh (for the sync) ----
+
+def refresh_running_shows(limit=40, older_than_hours=20, pause=0.25):
+    """Ask TMDB again about shows we've watched that are still running (or
+    ended recently), stalest first. Returns how many were refreshed."""
+    import time
+    cutoff = _now() - timedelta(hours=older_than_hours)
+    this_year = _now().year
+    watched = db.session.query(Watch.title_id).distinct()
+    titles = (Title.query.filter(Title.tmdb_type == 'tv', Title.id.in_(watched),
+                                 db.or_(Title.end_year.is_(None), Title.end_year >= this_year - 1),
+                                 db.or_(Title.updated_at.is_(None), Title.updated_at < cutoff))
+              .order_by(Title.updated_at.is_(None).desc(), Title.updated_at).limit(limit).all())
+    done = 0
+    for t in titles:
+        try:
+            movies.refresh_title(t)
+            db.session.commit()
+            done += 1
+        except movies.MovieError:
+            db.session.rollback()
+            break       # TMDB busy: try again next time
+        time.sleep(pause)
     return done

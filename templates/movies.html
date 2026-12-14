@@ -84,19 +84,34 @@
         </div>
     </div>
 
-    {% if watching %}
-    <section id="now-watching" hidden>
-        <h2 class="shelf-heading">Now watching</h2>
-        <div class="collection game-grid movie-grid">
-            {% for w in watching %}
+    {% macro show_card(w, line) %}
             <a class="game-card movie-card" href="{{ w.url }}" target="_blank" rel="noopener">
                 <div class="poster-box">{% if w.poster %}<img src="{{ w.poster }}" alt="" loading="lazy">{% else %}<span>{{ w.name }}</span>{% endif %}</div>
                 <h2>{{ w.name }}</h2>
-                <p>{% if w.season %}Season {{ w.season }}{% else %}Caught up{% endif %}</p>
+                <p>{{ line }}</p>
                 <div class="game-chips"><span class="game-chip{% if not w.owned %} streamed{% endif %}">{% if w.owned %}On the shelf{% else %}Streamed{% endif %}</span></div>
             </a>
-            {% endfor %}
+    {% endmacro %}
+    {% if watching or back or unfinished %}
+    <section id="now-watching" hidden>
+        {% if watching %}
+        <h2 class="shelf-heading">Now watching</h2>
+        <div class="collection game-grid movie-grid">
+            {% for w in watching %}{{ show_card(w, 'Season %s' % w.season if w.season else 'Caught up') }}{% endfor %}
         </div>
+        {% endif %}
+        {% if back %}
+        <h2 class="shelf-heading">New episodes</h2>
+        <div class="collection game-grid movie-grid">
+            {% for w in back %}{{ show_card(w, 'Season %s is out' % w.next[0]) }}{% endfor %}
+        </div>
+        {% endif %}
+        {% if unfinished %}
+        <h2 class="shelf-heading">Still to finish</h2>
+        <div class="collection game-grid movie-grid">
+            {% for w in unfinished %}{{ show_card(w, 'Up next: S%s E%s' % (w.next[0], w.next[1])) }}{% endfor %}
+        </div>
+        {% endif %}
         <h2 class="shelf-heading">Everything we’ve watched</h2>
     </section>
     {% endif %}
