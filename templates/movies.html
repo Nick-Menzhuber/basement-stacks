@@ -39,6 +39,12 @@
                 {% for f in formats %}<button class="scope-pill" data-value="{{ f }}">{{ f }}</button>
                 {% endfor %}
             </div>
+            <div class="filter-group" data-filter="seen" id="seen-filter" hidden>
+                <span class="filter-label">Seen it</span>
+                <button class="scope-pill active" data-value="">Either</button>
+                <button class="scope-pill" data-value="yes">Watched</button>
+                <button class="scope-pill" data-value="no">Not yet</button>
+            </div>
             <div class="filter-group" data-filter="sort">
                 <span class="filter-label">Sort</span>
                 <button class="scope-pill active" data-value="name">A–Z</button>
@@ -50,6 +56,22 @@
         </div>
     </div>
 
+    {% if watching %}
+    <section id="now-watching">
+        <h2 class="shelf-heading">Now watching</h2>
+        <div class="collection game-grid movie-grid">
+            {% for w in watching %}
+            <a class="game-card movie-card" href="{{ w.url }}" target="_blank" rel="noopener">
+                <div class="poster-box">{% if w.poster %}<img src="{{ w.poster }}" alt="" loading="lazy">{% else %}<span>{{ w.name }}</span>{% endif %}</div>
+                <h2>{{ w.name }}</h2>
+                <p>{% if w.season %}Season {{ w.season }}{% else %}Caught up{% endif %}{% if not w.on_shelf %} · streaming{% endif %}</p>
+            </a>
+            {% endfor %}
+        </div>
+        <h2 class="shelf-heading">On the shelf</h2>
+    </section>
+    {% endif %}
+
     <div class="collection game-grid movie-grid" id="titles"></div>
     <p id="no-games" hidden>Nothing matches. Loosen a filter?</p>
 
@@ -60,7 +82,9 @@
 
     <script>
         var TITLES = {{ titles | tojson }};
-        var state = { kind: '', format: '', sort: 'name', q: '' };
+        var state = { kind: '', format: '', seen: '', sort: 'name', q: '' };
+        var anySeen = TITLES.some(function (t) { return t.seen; });
+        document.getElementById('seen-filter').hidden = !anySeen;
         TITLES.forEach(function (t) { t.shuffle = Math.random(); });
 
         function esc(s) {
@@ -76,6 +100,8 @@
             }
             if (state.kind && t.kind !== state.kind) return false;
             if (state.format && t.formats.indexOf(state.format) === -1) return false;
+            if (state.seen === 'yes' && t.seen !== 'watched') return false;
+            if (state.seen === 'no' && t.seen === 'watched') return false;
             return true;
         }
 
@@ -92,7 +118,8 @@
             var chips = t.formats.map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
             var meta = [t.years, t.kind === 'tv' ? (t.seasons || 'TV') : null].filter(Boolean).map(esc).join(' · ');
             return '<a class="game-card movie-card" id="title-' + t.id + '" href="' + esc(t.url) + '" target="_blank" rel="noopener">' +
-                '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') + '</div>' +
+                '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') +
+                (t.seen === 'watched' ? '<span class="seen-badge" title="Watched">✓</span>' : t.seen === 'watching' ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '') + '</div>' +
                 '<h2>' + esc(t.name) + '</h2>' +
                 (meta ? '<p>' + meta + '</p>' : '') +
                 '<div class="game-chips">' + chips + '</div></a>';
@@ -109,6 +136,8 @@
             shown = TITLES.filter(matches).sort(SORTS[state.sort]);
             document.getElementById('titles').innerHTML = shown.map(card).join('');
             document.getElementById('no-games').hidden = shown.length > 0;
+            var nw = document.getElementById('now-watching');
+            if (nw) nw.hidden = !!(state.q || state.kind === 'movie' || state.format || state.seen);
             document.getElementById('title-count').textContent = TITLES.length ? count(shown.length) : 'Nothing here yet';
         }
 

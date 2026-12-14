@@ -478,7 +478,7 @@
                 '<div class="layout">' +
                     '<div class="cover-box"><img class="cover" src="' + esc(poster) + '" alt=""></div>' +
                     '<div class="info">' +
-                        labelHTML(movie, FILM_ICON, 'From the Screening Room') +
+                        labelHTML(movie, FILM_ICON, movie.watching ? 'Now Watching' : 'From the Screening Room') +
                         '<h1 class="title">' + esc(movie.title) + '</h1>' +
                         (movie.artist ? '<h2 class="artist">' + esc(movie.artist) + '</h2>' : '') +
                         (movie.meta ? '<p class="meta">' + esc(movie.meta) + '</p>' : '') +

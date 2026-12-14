@@ -1141,3 +1141,28 @@ body { position: relative; }
 @media (max-width: 640px) {
     .arcade-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* The watch log on the shelf: watched / watching, no dates */
+.movie-card .poster-box { position: relative; }
+.seen-badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(20, 20, 20, 0.82);
+    color: #9fd3a8;
+    font-size: 0.75rem;
+    line-height: 22px;
+    text-align: center;
+    padding: 0 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.seen-badge.watching { color: #e8c76a; font-size: 0.6rem; }
+.shelf-heading { font-size: 0.8rem; font-weight: normal; letter-spacing: 0.12em; text-transform: uppercase; color: #888888; margin: 18px 0 10px; padding: 0 20px; }
+#now-watching[hidden] { display: none; }
+#now-watching .movie-grid { margin-bottom: 8px; }
+@media (max-width: 640px) {
+    .shelf-heading { padding: 0 4px; }
+}

@@ -1,0 +1,631 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Watching <span id="count" class="count"></span>
+    <a href="/movies" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">The Screening Room →</a></h2>
+
+<section id="first-name" class="panel" hidden>
+    <p style="margin-top: 0;">Whose watch log is this? Add more people later if anyone else wants in.</p>
+    <form id="first-form" class="row" autocomplete="off">
+        <input id="first-input" placeholder="Your name" maxlength="40" aria-label="Name">
+        <button type="submit">Start</button>
+    </form>
+</section>
+
+<div id="bar" hidden>
+    <div id="people" class="bar-row">
+        <span class="bar-label">Logging for</span>
+        <span id="viewer-pills"></span>
+        <button type="button" class="link" id="edit-people">People</button>
+    </div>
+    <form id="people-form" class="row" hidden autocomplete="off">
+        <input id="people-input" aria-label="Names, comma separated">
+        <button type="submit">Save</button>
+        <button type="button" class="secondary" id="people-cancel">Cancel</button>
+    </form>
+    <p id="people-hint" class="hint" hidden>Names, separated by commas. The first is the default. Change a spelling and their log goes with it.</p>
+    <div class="bar-row">
+        <span class="bar-label">Watched</span>
+        <span class="pills" id="when-pills">
+            <button type="button" class="pill active" data-when="now">Just now</button>
+            <button type="button" class="pill" data-when="date">On a day…</button>
+            <button type="button" class="pill" data-when="unknown">Not sure when</button>
+        </span>
+        <input type="date" id="when-date" hidden aria-label="Day watched">
+    </div>
+</div>
+
+<section class="panel" id="log-panel" hidden>
+    <form id="find-form" class="row" autocomplete="off">
+        <input type="text" id="find" placeholder="Log a movie or show: search by title" aria-label="Movie or show">
+        <select id="find-kind" aria-label="Kind">
+            <option value="">Both</option>
+            <option value="movie">Movies</option>
+            <option value="tv">TV</option>
+        </select>
+        <button type="submit">Search</button>
+    </form>
+    <p id="status" role="status"></p>
+    <ul id="results" class="list"></ul>
+</section>
+
+<section id="show" class="panel" hidden>
+    <div class="show-head">
+        <span class="poster"><img id="s-poster" alt=""></span>
+        <div class="info">
+            <span class="name" id="s-name"></span>
+            <span class="meta" id="s-meta"></span>
+            <div class="show-actions">
+                <button type="button" id="s-next"></button>
+                <button type="button" class="secondary" id="s-all">Mark everything watched</button>
+            </div>
+        </div>
+        <button type="button" class="link close" id="s-close" aria-label="Close">Close</button>
+    </div>
+    <ul id="s-seasons" class="list"></ul>
+</section>
+
+<section class="panel" id="next-panel" hidden>
+    <h3>Up next</h3>
+    <ul id="up-next" class="list"></ul>
+    <p id="up-next-empty" class="hint" hidden>Nothing on the go. Shows you're partway through land here.</p>
+</section>
+
+<section class="panel" id="list-panel" hidden>
+    <h3>Watchlist</h3>
+    <ul id="watchlist" class="list"></ul>
+    <p id="watchlist-empty" class="hint" hidden>Nothing yet. Search for something above and add it.</p>
+</section>
+
+<section class="panel" id="history-panel" hidden>
+    <h3>History</h3>
+    <ul id="history" class="list"></ul>
+    <p id="history-empty" class="hint" hidden>Nothing logged yet.</p>
+    <button type="button" class="secondary" id="more" hidden>Show more</button>
+</section>
+
+<section class="panel" id="trakt-panel" hidden>
+    <h3>Trakt</h3>
+    <div id="trakt-setup" hidden>
+        <p class="hint" style="margin-top: 0;">To bring in a Trakt history: make an app at trakt.tv/oauth/applications
+            (redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>), then put its Client ID and secret in
+            Railway as <code>TRAKT_CLIENT_ID</code> and <code>TRAKT_CLIENT_SECRET</code>.</p>
+    </div>
+    <div id="trakt-connect" hidden>
+        <p class="hint" style="margin-top: 0;">Connect <span class="who"></span>'s Trakt account to bring in their history and watchlist.</p>
+        <button type="button" id="trakt-start">Connect Trakt</button>
+        <div id="trakt-code" hidden>
+            <p>Go to <a id="trakt-url" target="_blank" rel="noopener"></a> and enter</p>
+            <p class="code" id="trakt-user-code"></p>
+            <p class="hint">Waiting for Trakt…</p>
+        </div>
+    </div>
+    <div id="trakt-ready" hidden>
+        <p class="hint" style="margin-top: 0;" id="trakt-synced"></p>
+        <div class="row-links">
+            <button type="button" id="trakt-history">Import history</button>
+            <button type="button" class="secondary" id="trakt-watchlist">Import watchlist</button>
+            <button type="button" class="link" id="trakt-full">Re-check everything</button>
+            <button type="button" class="link" id="trakt-off">Disconnect</button>
+        </div>
+    </div>
+    <p id="trakt-status" role="status"></p>
+</section>
+
+<style>
+    [hidden] { display: none !important; }
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+    .panel h3 { margin: 0 0 0.5rem; font-size: 0.95rem; color: #ccc; }
+    .row { display: flex; gap: 0.5rem; }
+    .row input { flex: 1 1 0; min-width: 0; }
+    input, select {
+        padding: 0.55rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit;
+    }
+    #find-kind { flex: 0 0 auto; }
+    button {
+        padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem; white-space: nowrap;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.small { padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+    button.link { background: none; color: #999; padding: 0.2rem 0; text-decoration: underline; font-size: 0.85rem; }
+    button.x { background: none; color: #777; padding: 0.2rem 0.4rem; font-size: 1.1rem; }
+    button.x:hover { color: #e08a7a; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.5rem 0 0; }
+    code { color: #bbb; }
+    #status, #trakt-status { margin: 0.75rem 0 0; color: #bbb; font-size: 0.9rem; }
+    #status:empty, #trakt-status:empty { display: none; }
+    .error { color: #e08a7a !important; }
+
+    #bar { margin-bottom: 1.2rem; display: flex; flex-direction: column; gap: 0.6rem; }
+    .bar-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+    .bar-label { font-size: 0.8rem; color: #888; min-width: 5.5rem; }
+    .pill { background: #262626; color: #bbb; border: 1px solid #3a3a3a; padding: 0.35rem 0.8rem; border-radius: 999px; font-size: 0.85rem; }
+    .pill.active { background: #4a7c59; border-color: #4a7c59; color: #fff; }
+    #viewer-pills, .pills { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    #when-date { padding: 0.3rem 0.5rem; font-size: 0.9rem; color-scheme: dark; }
+
+    .list { list-style: none; padding: 0; margin: 0; }
+    .entry { display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 0.25rem; border-top: 1px solid #262626; }
+    .list > .entry:first-child { border-top: none; }
+    .entry.open { cursor: pointer; }
+    .entry.open:hover { background: #202020; }
+    .poster-sm { width: 40px; height: 60px; flex: 0 0 auto; background: #262626; border-radius: 2px; overflow: hidden; }
+    .poster-sm img, .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 0.15rem; }
+    .info .name { font-size: 0.95rem; }
+    .info .meta { font-size: 0.78rem; color: #888; }
+    .tag { font-size: 0.68rem; color: #9ab; border: 1px solid #3a4a4f; border-radius: 3px; padding: 0 0.3rem; margin-left: 0.3rem; vertical-align: 1px; }
+    .acts { display: flex; gap: 0.4rem; align-items: center; flex: 0 0 auto; }
+    .when-edit { padding: 0.25rem 0.4rem; font-size: 0.85rem; color-scheme: dark; }
+    .datebtn { background: none; color: #aaa; padding: 0.1rem 0; font-size: 0.78rem; text-decoration: underline dotted; }
+
+    .show-head { display: flex; gap: 0.9rem; align-items: flex-start; margin-bottom: 0.8rem; }
+    .show-head .poster { width: 72px; height: 108px; flex: 0 0 auto; background: #262626; border-radius: 3px; overflow: hidden; }
+    .show-head .name { font-size: 1.15rem; }
+    .show-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+    .close { margin-left: auto; }
+    .season { border-top: 1px solid #262626; }
+    .season-row { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.25rem; cursor: pointer; }
+    .season-row:hover { background: #202020; }
+    .season-row .label { flex: 1; }
+    .season-row .frac { font-size: 0.8rem; color: #888; }
+    .season-row .bar { width: 80px; height: 5px; background: #333; border-radius: 3px; overflow: hidden; }
+    .season-row .bar span { display: block; height: 100%; background: #4a7c59; }
+    .season-row .caret { color: #666; width: 1rem; }
+    .episodes { list-style: none; margin: 0 0 0.5rem; padding: 0 0 0 1.7rem; }
+    .episodes li label { display: flex; gap: 0.6rem; align-items: center; padding: 0.3rem 0; font-size: 0.9rem; color: #ccc; cursor: pointer; }
+    .episodes li input { width: 17px; height: 17px; accent-color: #4a7c59; margin: 0; flex: 0 0 auto; }
+    .episodes .num { color: #777; font-size: 0.8rem; min-width: 2.2rem; }
+    .episodes .date { color: #666; font-size: 0.75rem; margin-left: auto; }
+    .episodes li.unaired label { color: #666; cursor: default; }
+
+    .code { font-size: 2rem; letter-spacing: 0.25em; font-family: monospace; margin: 0.3rem 0; color: #fff; }
+    #trakt-code a { color: #8fc49f; }
+    .row-links { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        #find-form { flex-wrap: wrap; }
+        #find { flex: 1 1 100%; }
+        .bar-label { min-width: 0; flex: 1 1 100%; }
+        .entry .acts { flex-direction: column; align-items: flex-end; }
+        .episodes { padding-left: 0.5rem; }
+    }
+</style>
+
+<script>
+(function () {
+    var S = null;            // the page's state from the server
+    var who = null;          // whose log
+    var when = 'now';
+    var historyOffset = 0;
+    var openShow = null;     // id of the show in the panel
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+    }
+    function api(method, url, body) {
+        var opts = { method: method, headers: {} };
+        if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+        return fetch(url, opts).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+                if (!r.ok) throw new Error(d.error || 'Something went wrong (' + r.status + ')');
+                return d;
+            });
+        });
+    }
+    function q(params) {
+        var p = new URLSearchParams(params || {});
+        if (who) p.set('viewer', who);
+        return '?' + p.toString();
+    }
+    function status(el, text, isError) {
+        el.textContent = text || '';
+        el.classList.toggle('error', !!isError);
+    }
+    function ep(s, e) { return 'S' + s + ' E' + e; }
+    function poster(t) {
+        return '<span class="poster-sm">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '') + '</span>';
+    }
+    function whenValue() {
+        if (when === 'date') return $('when-date').value || 'now';
+        return when;
+    }
+    function localDay(iso) {
+        if (!iso) return null;
+        var d = new Date(iso + 'Z');
+        return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    }
+    function isoDay(iso) {
+        var d = new Date(iso + 'Z');
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function today() { return isoDay(new Date().toISOString().slice(0, 19)); }
+
+    // ---- Loading ----
+    function load() {
+        return api('GET', '/admin/api/watching' + q()).then(function (d) {
+            S = d;
+            who = d.viewer;
+            historyOffset = d.history.length;
+            render();
+        }).catch(function (e) { status($('status'), e.message, true); $('log-panel').hidden = false; });
+    }
+
+    function render() {
+        var started = S.viewers.length > 0;
+        $('first-name').hidden = started;
+        ['bar', 'log-panel', 'next-panel', 'list-panel', 'history-panel', 'trakt-panel'].forEach(function (id) { $(id).hidden = !started; });
+        if (!started) { $('first-input').focus(); return; }
+        $('count').textContent = S.stats.movies + (S.stats.movies === 1 ? ' movie' : ' movies') + ' · ' +
+            S.stats.episodes + (S.stats.episodes === 1 ? ' episode' : ' episodes');
+        $('viewer-pills').innerHTML = S.viewers.map(function (n) {
+            return '<button type="button" class="pill' + (n === who ? ' active' : '') + '" data-viewer="' + esc(n) + '">' + esc(n) + '</button>';
+        }).join('');
+        // With one person there's nothing to choose
+        $('people').querySelector('.bar-label').textContent = S.viewers.length > 1 ? 'Logging for' : 'Watch log for';
+        renderUpNext();
+        renderWatchlist();
+        renderHistory(S.history, false);
+        $('more').hidden = !S.more;
+        renderTrakt();
+    }
+
+    function renderUpNext() {
+        $('up-next').innerHTML = S.up_next.map(function (t) {
+            return '<li class="entry open" data-show="' + t.id + '">' + poster(t) +
+                '<div class="info"><span class="name">' + esc(t.name) + '</span>' +
+                '<span class="meta">Next: ' + ep(t.next[0], t.next[1]) + '</span></div>' +
+                '<div class="acts"><button type="button" class="small" data-next="' + t.id + '" data-s="' + t.next[0] + '" data-e="' + t.next[1] + '">✓ ' + ep(t.next[0], t.next[1]) + '</button></div></li>';
+        }).join('');
+        $('up-next-empty').hidden = S.up_next.length > 0;
+    }
+
+    function renderWatchlist() {
+        $('watchlist').innerHTML = S.watchlist.map(function (t) {
+            var act = t.kind === 'movie'
+                ? '<button type="button" class="small" data-watch-movie="' + t.id + '">Watched</button>'
+                : '<button type="button" class="small secondary" data-open="' + t.id + '">Episodes</button>';
+            return '<li class="entry">' + poster(t) +
+                '<div class="info"><span class="name">' + esc(t.name) + '</span>' +
+                '<span class="meta">' + [t.year, t.kind === 'tv' ? 'TV' : 'Movie', t.on_shelf ? 'on the shelf' : null].filter(Boolean).join(' · ') + '</span></div>' +
+                '<div class="acts">' + act + '<button type="button" class="x" title="Take off the watchlist" data-unlist="' + t.entry_id + '">×</button></div></li>';
+        }).join('');
+        $('watchlist-empty').hidden = S.watchlist.length > 0;
+    }
+
+    function historyRow(w) {
+        var t = w.title;
+        var what = w.season ? ep(w.season, w.episode) : (t.year || '');
+        var day = w.watched_at ? localDay(w.watched_at) : 'Date unknown';
+        return '<li class="entry" data-watch="' + w.id + '">' + poster(t) +
+            '<div class="info"><span class="name">' + esc(t.name) + (w.source === 'trakt' ? '<span class="tag">Trakt</span>' : '') + '</span>' +
+            '<span class="meta">' + esc(what) + (S.viewers.length > 1 && w.viewer ? ' · ' + esc(w.viewer) : '') + '</span>' +
+            '<span><button type="button" class="datebtn" data-date="' + w.id + '" data-iso="' + esc(w.watched_at || '') + '">' + esc(day) + '</button></span></div>' +
+            '<div class="acts"><button type="button" class="x" title="Delete this watch" data-delete="' + w.id + '">×</button></div></li>';
+    }
+
+    function renderHistory(rows, append) {
+        var html = rows.map(historyRow).join('');
+        if (append) $('history').insertAdjacentHTML('beforeend', html); else $('history').innerHTML = html;
+        $('history-empty').hidden = $('history').children.length > 0;
+    }
+
+    // ---- Who and when ----
+    $('first-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var name = $('first-input').value.trim();
+        if (!name) return;
+        api('PUT', '/admin/api/watching/viewers', { names: [name] }).then(function () { who = name; load(); });
+    });
+    $('viewer-pills').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-viewer]');
+        if (!b || b.dataset.viewer === who) return;
+        who = b.dataset.viewer;
+        closeShow();
+        load();
+    });
+    $('edit-people').addEventListener('click', function () {
+        $('people-input').value = S.viewers.join(', ');
+        $('people-form').hidden = false; $('people-hint').hidden = false;
+        $('people-input').focus();
+    });
+    $('people-cancel').addEventListener('click', function () { $('people-form').hidden = true; $('people-hint').hidden = true; });
+    $('people-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var old = S.viewers.slice();
+        var names = $('people-input').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        if (!names.length) return;
+        api('PUT', '/admin/api/watching/viewers', { names: names }).then(function (d) {
+            var i = old.indexOf(who);
+            who = d.viewers[i] && d.viewers.indexOf(who) === -1 ? d.viewers[i] : (d.viewers.indexOf(who) === -1 ? d.viewers[0] : who);
+            $('people-form').hidden = true; $('people-hint').hidden = true;
+            load();
+        }).catch(function (e) { alert(e.message); });
+    });
+    $('when-pills').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-when]');
+        if (!b) return;
+        when = b.dataset.when;
+        $('when-pills').querySelectorAll('.pill').forEach(function (p) { p.classList.toggle('active', p === b); });
+        $('when-date').hidden = when !== 'date';
+        if (when === 'date') { if (!$('when-date').value) $('when-date').value = today(); $('when-date').max = today(); }
+    });
+
+    // ---- Logging ----
+    function logWatch(body, el) {
+        body.viewer = who;
+        body.when = whenValue();
+        if (el) el.disabled = true;
+        return api('POST', '/admin/api/watching/log', body).then(function (d) {
+            var what = d.watches.length === 1 && d.watches[0].season ? ' ' + ep(d.watches[0].season, d.watches[0].episode)
+                : (d.added > 1 ? ' (' + d.added + ' episodes)' : '');
+            status($('status'), 'Logged “' + d.title.name + '”' + what + '.');
+            return refresh().then(function () { if (openShow === d.title.id) showPanel(d.title.id); return d; });
+        }).catch(function (e) {
+            status($('status'), e.message, true);
+            if (el) el.disabled = false;
+        });
+    }
+
+    function refresh() {
+        return api('GET', '/admin/api/watching' + q()).then(function (d) {
+            S = d; historyOffset = d.history.length; render();
+        });
+    }
+
+    $('find-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = $('find').value.trim();
+        if (!text) return;
+        status($('status'), 'Searching…');
+        api('GET', '/admin/api/movies/search?' + new URLSearchParams({ q: text, kind: $('find-kind').value })).then(function (d) {
+            status($('status'), d.results.length ? '' : 'Nothing found. Try another spelling, or add the year?');
+            $('results').innerHTML = d.results.map(function (r, i) {
+                var main = r.tmdb_type === 'movie'
+                    ? '<button type="button" class="small" data-r="' + i + '" data-act="watched">Watched</button>'
+                    : '<button type="button" class="small" data-r="' + i + '" data-act="episodes">Episodes</button>';
+                return '<li class="entry">' + poster(r) +
+                    '<div class="info"><span class="name">' + esc(r.name) + '</span>' +
+                    '<span class="meta">' + [r.year, r.tmdb_type === 'tv' ? 'TV' : 'Movie'].filter(Boolean).join(' · ') + '</span></div>' +
+                    '<div class="acts">' + main + '<button type="button" class="small secondary" data-r="' + i + '" data-act="list">+ Watchlist</button></div></li>';
+            }).join('');
+            $('results')._data = d.results;
+        }).catch(function (e) { status($('status'), e.message, true); });
+    });
+
+    $('results').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-act]');
+        if (!b) return;
+        var r = $('results')._data[+b.dataset.r];
+        var ref = { tmdb_type: r.tmdb_type, tmdb_id: r.tmdb_id };
+        if (b.dataset.act === 'watched') {
+            logWatch(ref, b);
+        } else if (b.dataset.act === 'list') {
+            b.disabled = true;
+            api('POST', '/admin/api/watching/watchlist', Object.assign({ viewer: who }, ref)).then(function (d) {
+                S.watchlist = d.watchlist; renderWatchlist();
+                status($('status'), 'On the watchlist: “' + r.name + '”.');
+            }).catch(function (e) { status($('status'), e.message, true); b.disabled = false; });
+        } else {
+            b.disabled = true;
+            api('POST', '/admin/api/watching/title', ref).then(function (t) {
+                b.disabled = false;
+                showPanel(t.id, true);
+            }).catch(function (e) { status($('status'), e.message, true); b.disabled = false; });
+        }
+    });
+
+    // ---- A show's episodes ----
+    function showPanel(id, scroll) {
+        openShow = id;
+        return api('GET', '/admin/api/watching/show/' + id + q()).then(function (d) {
+            $('show').hidden = false;
+            $('show')._data = d;
+            $('s-poster').src = d.poster || '';
+            $('s-name').textContent = d.name;
+            $('s-meta').textContent = d.total ? d.seen + ' of ' + d.total + ' episodes seen' + (S.viewers.length > 1 ? ' by ' + who : '') : 'TMDB has no aired episodes listed yet';
+            $('s-next').hidden = !d.next;
+            if (d.next) $('s-next').textContent = '✓ Watched ' + ep(d.next[0], d.next[1]);
+            $('s-next').disabled = false;
+            $('s-all').hidden = !d.total || d.seen >= d.total;
+            var open = {};
+            $('s-seasons').querySelectorAll('.season.expanded').forEach(function (li) { open[li.dataset.season] = true; });
+            $('s-seasons').innerHTML = d.seasons.map(function (s) {
+                var pct = s.episodes ? Math.round(100 * s.seen / s.episodes) : 0;
+                return '<li class="season" data-season="' + s.season + '">' +
+                    '<div class="season-row"><span class="caret">▸</span><span class="label">' + esc(s.name || 'Season ' + s.season) + '</span>' +
+                    '<span class="frac">' + s.seen + '/' + s.episodes + '</span><span class="bar"><span style="width:' + pct + '%"></span></span>' +
+                    (s.seen < s.episodes ? '<button type="button" class="small secondary" data-season-all="' + s.season + '">Mark season</button>' : '<span class="small" style="width:6.2rem;text-align:center;color:#4a7c59">✓</span>') +
+                    '</div><ul class="episodes" hidden></ul></li>';
+            }).join('');
+            Object.keys(open).forEach(function (n) { var li = $('s-seasons').querySelector('[data-season="' + n + '"]'); if (li) toggleSeason(li); });
+            if (scroll) $('show').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }).catch(function (e) { status($('status'), e.message, true); });
+    }
+
+    function closeShow() { openShow = null; $('show').hidden = true; }
+    $('s-close').addEventListener('click', closeShow);
+
+    function toggleSeason(li) {
+        var list = li.querySelector('.episodes');
+        var opening = list.hidden;
+        li.classList.toggle('expanded', opening);
+        li.querySelector('.caret').textContent = opening ? '▾' : '▸';
+        list.hidden = !opening;
+        if (!opening || list.dataset.loaded) return;
+        var n = +li.dataset.season;
+        var season = $('show')._data.seasons.filter(function (s) { return s.season === n; })[0];
+        list.innerHTML = '<li class="hint">Loading…</li>';
+        api('GET', '/admin/api/watching/show/' + openShow + '/season/' + n).then(function (d) {
+            list.dataset.loaded = '1';
+            list.innerHTML = d.episodes.map(function (e) {
+                var seen = season.watched.indexOf(e.episode) !== -1;
+                return '<li class="' + (e.aired ? '' : 'unaired') + '"><label><input type="checkbox" data-ep="' + e.episode + '"' + (seen ? ' checked' : '') + (e.aired || seen ? '' : ' disabled') + '>' +
+                    '<span class="num">E' + e.episode + '</span><span>' + esc(e.name || '') + '</span>' +
+                    '<span class="date">' + esc(e.air_date || '') + '</span></label></li>';
+            }).join('') || '<li class="hint">No episodes listed.</li>';
+        }).catch(function (e) { list.innerHTML = '<li class="hint error">' + esc(e.message) + '</li>'; });
+    }
+
+    $('s-seasons').addEventListener('click', function (e) {
+        var all = e.target.closest('[data-season-all]');
+        if (all) { e.stopPropagation(); logWatch({ title_id: openShow, season: +all.dataset.seasonAll }, all); return; }
+        var row = e.target.closest('.season-row');
+        if (row) toggleSeason(row.parentNode);
+    });
+    $('s-seasons').addEventListener('change', function (e) {
+        var box = e.target.closest('[data-ep]');
+        if (!box) return;
+        var season = +box.closest('.season').dataset.season, episode = +box.dataset.ep;
+        box.disabled = true;
+        var done = box.checked
+            ? logWatch({ title_id: openShow, episode: [season, episode] })
+            : api('POST', '/admin/api/watching/show/' + openShow + '/unwatch' + q(), { season: season, episode: episode, viewer: who })
+                .then(function () { return refresh().then(function () { return showPanel(openShow); }); });
+        done.catch(function (err) { box.checked = !box.checked; box.disabled = false; status($('status'), err.message, true); });
+    });
+    $('s-next').addEventListener('click', function () {
+        var n = $('show')._data.next;
+        logWatch({ title_id: openShow, episode: n }, $('s-next'));
+    });
+    $('s-all').addEventListener('click', function () {
+        if (!confirm('Mark every aired episode of “' + $('show')._data.name + '” watched?')) return;
+        logWatch({ title_id: openShow, all: true }, $('s-all'));
+    });
+
+    // ---- Up next, watchlist, history ----
+    $('up-next').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-next]');
+        if (b) { e.stopPropagation(); logWatch({ title_id: +b.dataset.next, episode: [+b.dataset.s, +b.dataset.e] }, b); return; }
+        var row = e.target.closest('[data-show]');
+        if (row) showPanel(+row.dataset.show, true);
+    });
+    $('watchlist').addEventListener('click', function (e) {
+        var b;
+        if ((b = e.target.closest('[data-watch-movie]'))) logWatch({ title_id: +b.dataset.watchMovie }, b);
+        else if ((b = e.target.closest('[data-open]'))) showPanel(+b.dataset.open, true);
+        else if ((b = e.target.closest('[data-unlist]'))) {
+            api('DELETE', '/admin/api/watching/watchlist/' + b.dataset.unlist).then(function (d) { S.watchlist = d.watchlist; renderWatchlist(); });
+        }
+    });
+    $('history').addEventListener('click', function (e) {
+        var b;
+        if ((b = e.target.closest('[data-delete]'))) {
+            var li = b.closest('.entry');
+            if (!confirm('Delete this watch of “' + li.querySelector('.name').firstChild.textContent + '”?')) return;
+            api('DELETE', '/admin/api/watching/watches/' + b.dataset.delete).then(function () {
+                li.remove(); historyOffset--; refresh();
+            });
+        } else if ((b = e.target.closest('[data-date]'))) {
+            var input = document.createElement('input');
+            input.type = 'date'; input.className = 'when-edit'; input.max = today();
+            if (b.dataset.iso) input.value = isoDay(b.dataset.iso);
+            var unknown = document.createElement('button');
+            unknown.type = 'button'; unknown.className = 'link'; unknown.textContent = 'Not sure';
+            var id = b.dataset.date, span = b.parentNode;
+            function save(value) {
+                api('PATCH', '/admin/api/watching/watches/' + id, { when: value }).then(function (w) {
+                    span.closest('.entry').outerHTML = historyRow(w);
+                }).catch(function (err) { alert(err.message); });
+            }
+            input.addEventListener('change', function () { if (input.value) save(input.value); });
+            unknown.addEventListener('click', function () { save('unknown'); });
+            span.innerHTML = ''; span.appendChild(input); span.appendChild(document.createTextNode(' ')); span.appendChild(unknown);
+            input.focus();
+        }
+    });
+    $('more').addEventListener('click', function () {
+        api('GET', '/admin/api/watching/history' + q({ offset: historyOffset })).then(function (d) {
+            historyOffset += d.history.length;
+            renderHistory(d.history, true);
+            $('more').hidden = !d.more;
+        });
+    });
+
+    // ---- Trakt ----
+    function renderTrakt() {
+        var t = S.trakt;
+        document.querySelectorAll('#trakt-panel .who').forEach(function (el) { el.textContent = who; });
+        $('trakt-setup').hidden = t.configured;
+        $('trakt-connect').hidden = !t.configured || t.connected;
+        $('trakt-ready').hidden = !t.configured || !t.connected;
+        $('trakt-synced').textContent = t.synced ? 'Imported through ' + localDay(t.synced) + '. Importing again brings in anything newer.'
+            : 'Connected. Bring in the history (this can take a few minutes the first time) and the watchlist.';
+    }
+
+    var polling = null;
+    $('trakt-start').addEventListener('click', function () {
+        var b = this;
+        b.disabled = true;
+        api('POST', '/admin/api/trakt/device', { viewer: who }).then(function (d) {
+            $('trakt-code').hidden = false;
+            $('trakt-url').href = d.url; $('trakt-url').textContent = d.url.replace(/^https?:\/\//, '');
+            $('trakt-user-code').textContent = d.user_code;
+            var wait = d.interval * 1000, deadline = Date.now() + d.expires_in * 1000;
+            function poll() {
+                if (Date.now() > deadline) { status($('trakt-status'), 'The code ran out. Try again?', true); b.disabled = false; $('trakt-code').hidden = true; return; }
+                api('POST', '/admin/api/trakt/poll', { device_code: d.device_code, viewer: who }).then(function (r) {
+                    if (r.status === 'connected') { $('trakt-code').hidden = true; b.disabled = false; status($('trakt-status'), 'Connected.'); refresh(); return; }
+                    if (r.status === 'denied' || r.status === 'expired') { $('trakt-code').hidden = true; b.disabled = false; status($('trakt-status'), r.status === 'denied' ? 'Trakt said no.' : 'The code ran out. Try again?', true); return; }
+                    if (r.status === 'slow_down') wait += 1000;
+                    polling = setTimeout(poll, wait);
+                }).catch(function (e) { status($('trakt-status'), e.message, true); b.disabled = false; });
+            }
+            polling = setTimeout(poll, wait);
+        }).catch(function (e) { status($('trakt-status'), e.message, true); b.disabled = false; });
+    });
+
+    function importHistory(full) {
+        var buttons = $('trakt-ready').querySelectorAll('button');
+        buttons.forEach(function (x) { x.disabled = true; });
+        var totals = { added: 0, skipped: 0, missing: 0 };
+        function page(n) {
+            return api('POST', '/admin/api/trakt/import', { viewer: who, page: n, full: full }).then(function (d) {
+                totals.added += d.added; totals.skipped += d.skipped; totals.missing += d.missing;
+                status($('trakt-status'), 'Importing… page ' + d.page + ' of ' + Math.max(d.pages, 1) + ' · ' + totals.added + ' new');
+                if (d.again) return page(n);
+                if (n < d.pages) return page(n + 1);
+            });
+        }
+        page(1).then(function () {
+            status($('trakt-status'), 'Done: ' + totals.added + ' new ' + (totals.added === 1 ? 'watch' : 'watches') +
+                (totals.skipped ? ', ' + totals.skipped + ' already here' : '') +
+                (totals.missing ? ', ' + totals.missing + ' TMDB doesn’t know' : '') + '.');
+        }).catch(function (e) {
+            status($('trakt-status'), e.message + ' What came in so far is saved; import again to carry on.', true);
+        }).then(function () {
+            buttons.forEach(function (x) { x.disabled = false; });
+            refresh();
+        });
+    }
+    $('trakt-history').addEventListener('click', function () { importHistory(false); });
+    $('trakt-full').addEventListener('click', function () {
+        if (confirm('Go through the whole Trakt history again? Nothing comes in twice; this just catches anything missed.')) importHistory(true);
+    });
+    $('trakt-watchlist').addEventListener('click', function () {
+        var b = this; b.disabled = true;
+        function go() {
+            return api('POST', '/admin/api/trakt/import', { viewer: who, what: 'watchlist' }).then(function (d) {
+                if (d.again) return go();
+                status($('trakt-status'), 'Watchlist: ' + d.added + ' added' + (d.missing ? ', ' + d.missing + ' TMDB doesn’t know' : '') + '.');
+            });
+        }
+        go().catch(function (e) { status($('trakt-status'), e.message, true); }).then(function () { b.disabled = false; refresh(); });
+    });
+    $('trakt-off').addEventListener('click', function () {
+        if (!confirm('Disconnect Trakt? What was imported stays.')) return;
+        api('POST', '/admin/api/trakt/disconnect', { viewer: who }).then(function () { refresh(); });
+    });
+
+    load();
+})();
+</script>
+{% endblock %}

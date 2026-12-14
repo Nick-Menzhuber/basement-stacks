@@ -219,6 +219,21 @@ def random_title():
     return query.order_by(db.func.random()).first()
 
 
+def watching_now():
+    """Shows someone's on lately, from the watch log (on the shelf or streaming)."""
+    import watchlog
+    off = excluded_ids('title')
+    return [t for t, _ in watchlog.now_watching() if t.id not in off]
+
+
+def random_movie_slide():
+    """Mostly the shelf; now and then whatever we're in the middle of."""
+    watching = watching_now()
+    if watching and random.random() < 0.3:
+        return random.choice(watching)
+    return random_title()
+
+
 def random_videogame():
     query = VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any())
     off = excluded_ids('videogame')
@@ -285,6 +300,8 @@ def payload_for(kind, item):
         out = display.game_payload(item)
     elif kind == 'title':
         out = movies.title_payload(item)
+        if item.tmdb_type == 'tv' and item.id in {t.id for t in watching_now()}:
+            out['watching'] = True
     elif kind == 'book':
         out = book_payload(item)
     elif kind == 'videogame':
@@ -322,7 +339,7 @@ def random_item():
             item = random_game()
             found = item and payload_for('game', item)
         elif key == 'movies':
-            item = random_title()
+            item = random_movie_slide()
             found = item and payload_for('title', item)
         elif key == 'videogames':
             item = random_videogame()

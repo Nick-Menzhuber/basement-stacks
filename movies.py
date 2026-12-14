@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import requests
 
 from models import (db, Title, VideoItem, VideoItemTitle, ShelfGroup, ShelfGroupCollection,
-                    ShelfGroupTitle)
+                    ShelfGroupTitle, TvSeason)
 
 TMDB = 'https://api.themoviedb.org/3'
 IMAGES = 'https://image.tmdb.org/t/p'
@@ -170,6 +170,7 @@ def fetch_details(kind, tmdb_id):
             raise MovieError('TMDB has no TV show with that ID')
         ended = d.get('status') in ('Ended', 'Canceled')
         return {
+            '_seasons': aired_seasons(d),
             'name': d.get('name'), 'year': _year(d.get('first_air_date')),
             'end_year': _year(d.get('last_air_date')) if ended else None,
             'overview': d.get('overview') or None,
@@ -190,18 +191,56 @@ def get_or_create_title(kind, tmdb_id):
     if title:
         return title
     details = fetch_details(kind, tmdb_id)
+    seasons = details.pop('_seasons', None)
     title = Title(tmdb_type=kind, tmdb_id=tmdb_id, date_added=_now(), updated_at=_now(), **details)
     title.sort_name = sort_name(title.name)
     db.session.add(title)
     db.session.flush()
+    if seasons is not None:
+        _store_seasons(title, seasons)
     return title
 
 
 def refresh_title(title):
-    for key, value in fetch_details(title.tmdb_type, title.tmdb_id).items():
+    details = fetch_details(title.tmdb_type, title.tmdb_id)
+    seasons = details.pop('_seasons', None)
+    for key, value in details.items():
         setattr(title, key, value)
     title.sort_name = sort_name(title.name)
     title.updated_at = _now()
+    if seasons is not None:
+        _store_seasons(title, seasons)
+
+
+def aired_seasons(d):
+    """A show's seasons from TMDB's details, counting only episodes that have
+    aired (TMDB counts announced ones too). Specials (season 0) are left out."""
+    last = d.get('last_episode_to_air') or {}
+    last_season, last_episode = last.get('season_number') or 0, last.get('episode_number') or 0
+    out = []
+    for s in d.get('seasons') or []:
+        n = s.get('season_number')
+        if not n or n > last_season:
+            continue
+        count = s.get('episode_count') or 0
+        if n == last_season:
+            count = min(count, last_episode) if count else last_episode
+        if count:
+            out.append({'season': n, 'name': (s.get('name') or '')[:200] or None,
+                        'episode_count': count, 'air_date': _date(s.get('air_date'))})
+    return out
+
+
+def _date(text):
+    try:
+        return datetime.strptime(text or '', '%Y-%m-%d').date()
+    except ValueError:
+        return None
+
+
+def _store_seasons(title, seasons):
+    title.tv_seasons = [TvSeason(season=s['season'], name=s['name'], episode_count=s['episode_count'],
+                                 air_date=s['air_date']) for s in seasons]
 
 
 # ---- Barcodes ----

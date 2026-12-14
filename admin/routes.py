@@ -943,3 +943,175 @@ def screensaver_pickers():
     except tv_mix.ScreensaverError as e:
         return _screensaver_error(e)
     return jsonify(tv_mix.admin_state())
+
+
+# ---- The watch log ----
+import watchlog
+import trakt
+from models import Watch, WatchlistEntry
+
+
+def _watch_error(e, status=400):
+    return jsonify({'error': str(e)}), status
+
+
+def _who():
+    return watchlog.viewer(request.args.get('viewer') or (request.get_json(silent=True) or {}).get('viewer'))
+
+
+@admin_bp.route('/watching')
+@login_required
+def watching_admin():
+    return render_template('admin/watching.html')
+
+@admin_bp.route('/api/watching')
+@login_required
+def watching_state():
+    who = _who()
+    try:
+        nxt = watchlog.up_next(who)
+    except movie_lookup.MovieError:
+        nxt = []
+    rows, more = watchlog.history(who, offset=0)
+    return jsonify({'viewers': watchlog.viewers(), 'viewer': who, 'up_next': nxt,
+                    'watchlist': watchlog.watchlist(who), 'history': rows, 'more': more,
+                    'stats': watchlog.stats(who), 'trakt': trakt.status(who)})
+
+@admin_bp.route('/api/watching/history')
+@login_required
+def watching_history():
+    rows, more = watchlog.history(_who(), offset=request.args.get('offset', 0, type=int))
+    return jsonify({'history': rows, 'more': more})
+
+@admin_bp.route('/api/watching/viewers', methods=['PUT'])
+@login_required
+def watching_viewers():
+    try:
+        names = watchlog.set_viewers((request.get_json(silent=True) or {}).get('names'))
+    except watchlog.WatchError as e:
+        return _watch_error(e)
+    return jsonify({'viewers': names})
+
+@admin_bp.route('/api/watching/log', methods=['POST'])
+@login_required
+def watching_log():
+    try:
+        title, added = watchlog.log(request.get_json(silent=True) or {})
+    except (watchlog.WatchError, movie_lookup.MovieError) as e:
+        return _watch_error(e)
+    return jsonify({'title': watchlog.brief(title), 'added': len(added),
+                    'watches': [watchlog.watch_dict(w) for w in added]})
+
+@admin_bp.route('/api/watching/show/<int:id>')
+@login_required
+def watching_show(id):
+    title = db.get_or_404(Title, id)
+    if title.tmdb_type != 'tv':
+        return _watch_error('Not a show')
+    out = dict(watchlog.brief(title), **watchlog.progress(title, _who()))
+    db.session.commit()
+    return jsonify(out)
+
+@admin_bp.route('/api/watching/show/<int:id>/season/<int:season>')
+@login_required
+def watching_season(id, season):
+    title = db.get_or_404(Title, id)
+    try:
+        return jsonify({'episodes': watchlog.season_episodes(title, season)})
+    except movie_lookup.MovieError as e:
+        return _watch_error(e, 502)
+
+@admin_bp.route('/api/watching/show/<int:id>/unwatch', methods=['POST'])
+@login_required
+def watching_unwatch(id):
+    title = db.get_or_404(Title, id)
+    data = request.get_json(silent=True) or {}
+    try:
+        season, episode = int(data.get('season')), int(data.get('episode'))
+    except (TypeError, ValueError):
+        return _watch_error('Which episode?')
+    watchlog.unwatch_episode(title, _who(), season, episode)
+    return jsonify({'ok': True})
+
+@admin_bp.route('/api/watching/watches/<int:id>', methods=['PATCH'])
+@login_required
+def watching_update(id):
+    w = db.get_or_404(Watch, id)
+    try:
+        watchlog.update_watch(w, request.get_json(silent=True) or {})
+    except watchlog.WatchError as e:
+        return _watch_error(e)
+    return jsonify(watchlog.watch_dict(w))
+
+@admin_bp.route('/api/watching/watches/<int:id>', methods=['DELETE'])
+@login_required
+def watching_delete(id):
+    watchlog.delete_watch(db.get_or_404(Watch, id))
+    return jsonify({'deleted': id})
+
+@admin_bp.route('/api/watching/watchlist', methods=['POST'])
+@login_required
+def watching_watchlist_add():
+    try:
+        watchlog.add_to_watchlist(request.get_json(silent=True) or {})
+    except (watchlog.WatchError, movie_lookup.MovieError) as e:
+        return _watch_error(e)
+    return jsonify({'watchlist': watchlog.watchlist(_who())})
+
+@admin_bp.route('/api/watching/watchlist/<int:id>', methods=['DELETE'])
+@login_required
+def watching_watchlist_remove(id):
+    entry = db.get_or_404(WatchlistEntry, id)
+    who = entry.viewer
+    db.session.delete(entry)
+    db.session.commit()
+    return jsonify({'watchlist': watchlog.watchlist(who)})
+
+@admin_bp.route('/api/trakt/device', methods=['POST'])
+@login_required
+def trakt_device():
+    try:
+        return jsonify(trakt.start_device())
+    except trakt.TraktError as e:
+        return _watch_error(e, 502)
+
+@admin_bp.route('/api/trakt/poll', methods=['POST'])
+@login_required
+def trakt_poll():
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'status': trakt.poll_device(_who(), data.get('device_code'))})
+    except trakt.TraktError as e:
+        return _watch_error(e, 502)
+
+@admin_bp.route('/api/trakt/disconnect', methods=['POST'])
+@login_required
+def trakt_disconnect():
+    trakt.disconnect(_who())
+    return jsonify(trakt.status(_who()))
+
+@admin_bp.route('/api/trakt/import', methods=['POST'])
+@login_required
+def trakt_import():
+    data = request.get_json(silent=True) or {}
+    try:
+        if data.get('what') == 'watchlist':
+            return jsonify(trakt.import_watchlist(_who()))
+        return jsonify(trakt.import_history(_who(), page=max(1, int(data.get('page') or 1)),
+                                            full=bool(data.get('full'))))
+    except trakt.TraktError as e:
+        return _watch_error(e, 502)
+
+@admin_bp.route('/api/watching/title', methods=['POST'])
+@login_required
+def watching_title():
+    """A search result -> our title (made on first use), to open a show's episodes."""
+    data = request.get_json(silent=True) or {}
+    if data.get('tmdb_type') not in ('movie', 'tv'):
+        return _watch_error('Pick a movie or show')
+    try:
+        title = movie_lookup.get_or_create_title(data['tmdb_type'], data.get('tmdb_id'))
+        db.session.commit()
+    except movie_lookup.MovieError as e:
+        return _watch_error(e, 502)
+    return jsonify(watchlog.brief(title))

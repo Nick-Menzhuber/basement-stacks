@@ -456,3 +456,50 @@ class GameGroupMember(db.Model):
         'members', lazy=True, cascade='all, delete-orphan', order_by='GameGroupMember.position'))
     game = db.relationship('VideoGame', backref=db.backref('group_member', uselist=False, lazy=True,
                                                             cascade='all, delete-orphan'))
+
+
+class Watch(db.Model):
+    """One viewing: a movie, or one episode of a show. Rewatches get their own
+    row. viewer is a name from the viewers list (kept in the database, not the
+    code); watched_at is UTC, or empty when we don't know when."""
+    __tablename__ = 'watches'
+
+    id = db.Column(db.Integer, primary_key=True)
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id', ondelete='CASCADE'), nullable=False, index=True)
+    viewer = db.Column(db.String(40), nullable=True, index=True)
+    season = db.Column(db.Integer, nullable=True)        # TV only
+    episode = db.Column(db.Integer, nullable=True)       # TV only
+    watched_at = db.Column(db.DateTime, nullable=True, index=True)
+    source = db.Column(db.String(10), nullable=False, default='manual')     # 'manual' or 'trakt'
+    trakt_id = db.Column(db.BigInteger, nullable=True, unique=True)         # Trakt history id
+    created_at = db.Column(db.DateTime, nullable=False)
+
+    title = db.relationship('Title', backref=db.backref('watches', lazy=True, passive_deletes=True))
+
+
+class WatchlistEntry(db.Model):
+    """Something someone wants to watch."""
+    __tablename__ = 'watchlist'
+    __table_args__ = (db.UniqueConstraint('title_id', 'viewer'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id', ondelete='CASCADE'), nullable=False, index=True)
+    viewer = db.Column(db.String(40), nullable=True)
+    added_at = db.Column(db.DateTime, nullable=False)
+
+    title = db.relationship('Title', backref=db.backref('watchlist_entries', lazy=True, passive_deletes=True))
+
+
+class TvSeason(db.Model):
+    """A season of a show, from TMDB, for progress: how many episodes have aired."""
+    __tablename__ = 'tv_seasons'
+
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id', ondelete='CASCADE'), primary_key=True)
+    season = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=True)
+    episode_count = db.Column(db.Integer, nullable=False, default=0)    # aired so far
+    air_date = db.Column(db.Date, nullable=True)
+
+    title = db.relationship('Title', backref=db.backref(
+        'tv_seasons', lazy=True, passive_deletes=True, cascade='all, delete-orphan',
+        order_by='TvSeason.season'))
