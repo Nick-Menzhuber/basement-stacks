@@ -516,7 +516,7 @@ def arcade():
     games = (VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any())
              .options(db.selectinload(VideoGame.copies)).all())
     cards = videogames.shelf_cards(games)
-    present = {c['platform'] for c in cards}
+    present = {p for c in cards for p in c['platforms']}
     platforms = [p['name'] for p in videogames.PLATFORMS if p['name'] in present]
     return render_template('arcade.html', cards=cards, platforms=platforms,
                            has_digital=any(c['digital'] for c in cards))

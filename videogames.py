@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from models import db, VideoGame, VideoGameCopy
+from models import db, VideoGame, VideoGameCopy, GameGroup, GameGroupMember
 
 IGDB = 'https://api.igdb.com/v4'
 TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
@@ -166,6 +166,10 @@ def _simple(text):
     return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
 
 
+# Special editions and bundles sort after the game itself, unless asked for
+EDITION = re.compile(r'\b(edition|bundle|collection|pack|deluxe|goty)\b', re.I)
+
+
 def search(query, platform_id=None):
     """Title search -> results for the admin page, best first. With a platform,
     only games IGDB has on it."""
@@ -182,6 +186,7 @@ def search(query, platform_id=None):
     # IGDB's search ranks re-releases and odd editions high: an exact name first,
     # then the ones people have actually played
     rows.sort(key=lambda g: (_simple(g.get('name')) != want,
+                             bool(EDITION.search(g.get('name') or '')) and not EDITION.search(query),
                              not _simple(g.get('name')).startswith(want),
                              -(g.get('total_rating_count') or 0)))
     return [_result(g) for g in rows[:15]]
@@ -328,20 +333,36 @@ def scan(upc):
 
 # ---- Copies ----
 
-def save_copy(data, copy=None):
-    """{igdb_id, platform_id, digital, upc, location, notes} -> the copy."""
-    import movies
+def _platform(value):
     try:
-        platform_id = int(data.get('platform_id'))
+        platform_id = int(value)
     except (TypeError, ValueError):
         raise GameError('Pick the platform')
     if platform_id not in PLATFORM:
         raise GameError('Pick one of the listed platforms')
+    return platform_id
+
+
+def _copy_fields(copy, data, upc):
+    copy.upc = upc or None
+    copy.location = (data.get('location') or '').strip()[:200] or None
+    copy.notes = (data.get('notes') or '').strip() or None
+
+
+def _upc(data):
+    import movies
     upc = data.get('upc')
     if upc:
         upc = movies.normalize_upc(upc)
         if not upc:
             raise GameError("That barcode doesn't check out")
+    return upc
+
+
+def save_copy(data, copy=None):
+    """Edit one copy: {igdb_id, platform_id, digital, upc, location, notes}."""
+    platform_id = _platform(data.get('platform_id'))
+    upc = _upc(data)
     game = get_or_create_game(data.get('igdb_id'))
     if copy is None:
         copy = VideoGameCopy(date_added=_now())
@@ -349,11 +370,38 @@ def save_copy(data, copy=None):
     copy.game = game
     copy.platform_id = platform_id
     copy.digital = bool(data.get('digital'))
-    copy.upc = upc or None
-    copy.location = (data.get('location') or '').strip()[:200] or None
-    copy.notes = (data.get('notes') or '').strip() or None
+    _copy_fields(copy, data, upc)
     db.session.commit()
     return copy
+
+
+def add_copies(data):
+    """A new game on one or more platforms at once:
+    {igdb_id, platforms: [{platform_id, digital}], upc, location, notes}.
+    The barcode goes on the first physical copy: a case has one."""
+    wanted = data.get('platforms')
+    if wanted is None and data.get('platform_id'):
+        wanted = [{'platform_id': data['platform_id'], 'digital': data.get('digital')}]
+    seen, platforms = set(), []
+    for w in wanted or []:
+        key = (_platform(w.get('platform_id')), bool(w.get('digital')))
+        if key not in seen:
+            seen.add(key)
+            platforms.append(key)
+    if not platforms:
+        raise GameError('Tick at least one platform')
+    upc = _upc(data)
+    game = get_or_create_game(data.get('igdb_id'))
+    copies = []
+    barcode_used = False
+    for platform_id, digital in platforms:
+        copy = VideoGameCopy(date_added=_now(), game=game, platform_id=platform_id, digital=digital)
+        _copy_fields(copy, data, None if (digital or barcode_used) else upc)
+        barcode_used = barcode_used or bool(copy.upc)
+        db.session.add(copy)
+        copies.append(copy)
+    db.session.commit()
+    return copies
 
 
 def delete_copy(copy):
@@ -390,34 +438,122 @@ def copies_of(igdb_id):
 
 # ---- The shelf ----
 
-def shelf_cards(games):
-    """One card per game per platform, like an album per format."""
+UNGROUPED = 100000
+
+
+class GameOrder:
+    """Where each game shelves in A–Z. A game in a group shelves under the
+    group's name, at its place in the group; the rest under their own names."""
+
+    def __init__(self):
+        self.place = {}
+        for m in GameGroupMember.query.options(db.joinedload(GameGroupMember.group)).all():
+            self.place[m.game_id] = (sort_name(m.group.name), m.position)
+
+    def key(self, game):
+        if game.id in self.place:
+            return self.place[game.id]
+        return (game.sort_name or sort_name(game.name), UNGROUPED + (game.year or 0))
+
+
+def _platform_rank(platform_id):
+    return PLATFORMS.index(PLATFORM[platform_id]) if platform_id in PLATFORM else len(PLATFORMS)
+
+
+def shelf_cards(games, order=None):
+    """One card per game, with every platform we have it on: like an album on
+    vinyl and CD. Each kind of icon shows once."""
+    order = order or GameOrder()
     cards = []
     for game in games:
-        by_platform = {}
-        for c in game.copies:
-            by_platform.setdefault(c.platform_id, []).append(c)
-        for platform_id, copies in by_platform.items():
-            physical = any(not c.digital for c in copies)
-            digital = any(c.digital for c in copies)
-            icons = []
-            if physical:
-                icons.append({'src': icon(platform_id), 'title': platform_name(platform_id)})
-            if digital:
-                icons.append({'src': icon(platform_id, True), 'title': 'Digital'})
-            added = max(c.date_added for c in copies)
-            cards.append({
-                'id': f'{game.id}-{platform_id}', 'game_id': game.id,
-                'name': game.name, 'sort': game.sort_name or sort_name(game.name),
-                'year': game.year, 'cover': cover(game.cover_image_id, 'cover_big'),
-                'platform': platform_name(platform_id), 'icons': icons,
-                'digital': digital and not physical,
-                'developer': game.developer, 'genres': game.genres, 'franchise': game.franchise,
-                'players': players_text(game.max_players),
-                'added': added.isoformat() if added else None,
-                'url': f'https://www.igdb.com/games/{game.slug}' if game.slug else None,
-            })
+        copies = sorted(game.copies, key=lambda c: (_platform_rank(c.platform_id), c.digital))
+        platforms = list(dict.fromkeys(platform_name(c.platform_id) for c in copies))
+        icons = {}
+        for c in copies:
+            src = icon(c.platform_id, c.digital)
+            label = 'Digital' if c.digital else platform_name(c.platform_id)
+            icons.setdefault(src, [])
+            if label not in icons[src]:
+                icons[src].append(label)
+        sort_key, rank = order.key(game)
+        added = max((c.date_added for c in copies), default=game.date_added)
+        cards.append({
+            'id': game.id, 'name': game.name, 'sort': sort_key, 'rank': rank,
+            'year': game.year, 'cover': cover(game.cover_image_id, 'cover_big'),
+            'platforms': platforms,
+            'icons': [{'src': src, 'title': ', '.join(labels)} for src, labels in icons.items()],
+            'digital': any(c.digital for c in copies),
+            'developer': game.developer, 'genres': game.genres, 'franchise': game.franchise,
+            'players': players_text(game.max_players),
+            'added': added.isoformat() if added else None,
+            'url': f'https://www.igdb.com/games/{game.slug}' if game.slug else None,
+        })
     return cards
+
+
+# ---- Groups (admin) ----
+
+def _brief(game):
+    return {'id': game.id, 'name': game.name, 'year': game.year,
+            'cover': cover(game.cover_image_id, 'cover_small'), 'franchise': game.franchise,
+            'group_id': game.group_member.group_id if game.group_member else None}
+
+
+def groups_state():
+    """The groups, and IGDB series we have two or more of that aren't grouped yet."""
+    games = (VideoGame.query.filter(VideoGame.copies.any())
+             .options(db.selectinload(VideoGame.group_member)).all())
+    groups = []
+    for g in GameGroup.query.options(db.selectinload(GameGroup.members)).order_by(GameGroup.name).all():
+        groups.append({'id': g.id, 'name': g.name,
+                       'games': [_brief(m.game) for m in g.members]})
+    groups.sort(key=lambda g: sort_name(g['name']))
+    series = {}
+    for game in games:
+        if game.franchise and not game.group_member:
+            series.setdefault(game.franchise, []).append(game)
+    suggestions = [{'name': name, 'games': [_brief(x) for x in sorted(found, key=lambda x: (x.year or 9999, x.sort_name or ''))]}
+                   for name, found in series.items() if len(found) >= 2]
+    suggestions.sort(key=lambda s: (-len(s['games']), sort_name(s['name'])))
+    return {'groups': groups, 'suggestions': suggestions,
+            'games': sorted((_brief(x) for x in games), key=lambda b: sort_name(b['name']))}
+
+
+def save_group(data, group=None):
+    """{name, order: [game ids]} -> the group. A game already in another group moves here."""
+    name = (data.get('name') or '').strip()[:200]
+    if not name:
+        raise GameError('Give the group a name')
+    try:
+        order = list(dict.fromkeys(int(x) for x in data.get('order') or []))
+    except (TypeError, ValueError):
+        raise GameError('Unknown game')
+    order = [i for i in order if db.session.get(VideoGame, i)]
+    if len(order) < 2:
+        raise GameError('A group needs at least two games')
+    if group is None:
+        group = GameGroup(name=name, created_at=_now())
+        db.session.add(group)
+        db.session.flush()
+    group.name = name
+    GameGroupMember.query.filter(db.or_(GameGroupMember.group_id == group.id,
+                                        GameGroupMember.game_id.in_(order))).delete(synchronize_session='fetch')
+    for position, game_id in enumerate(order):
+        db.session.add(GameGroupMember(group_id=group.id, game_id=game_id, position=position))
+    db.session.commit()
+    # Groups left with fewer than two games aren't groups any more
+    for g in GameGroup.query.all():
+        if GameGroupMember.query.filter_by(group_id=g.id).count() < 2:
+            GameGroupMember.query.filter_by(group_id=g.id).delete()
+            db.session.delete(g)
+    db.session.commit()
+    return group
+
+
+def delete_group(group):
+    GameGroupMember.query.filter_by(group_id=group.id).delete()
+    db.session.delete(group)
+    db.session.commit()
 
 
 def players_text(n):

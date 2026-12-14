@@ -2,7 +2,8 @@
 
 {% block content %}
 <h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Video games <span id="count" class="count"></span>
-    <a href="/arcade" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">The Arcade →</a></h2>
+    <a href="/admin/videogames/shelf-order" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">Shelf order →</a>
+    <a href="/arcade" style="font-size: 0.85rem; font-weight: normal; color: #aaa;">The Arcade →</a></h2>
 
 <section class="panel">
     <form id="find-form" class="row" autocomplete="off">
@@ -35,10 +36,15 @@
         </div>
     </div>
     <div class="fields">
-        <label>Platform
+        <div class="wide" id="multi">
+            <div class="sub-label">Which platforms do you have it on?</div>
+            <ul id="p-rows"></ul>
+            <select id="p-more" aria-label="Another platform"></select>
+        </div>
+        <label id="single-platform">Platform
             <select id="f-platform"></select>
         </label>
-        <label class="check"><input type="checkbox" id="f-digital"> Digital copy</label>
+        <label class="check" id="single-digital"><input type="checkbox" id="f-digital"> Digital copy</label>
         <label>Barcode <input id="f-upc" inputmode="numeric"></label>
         <label>Where it lives <input id="f-location" list="locations" placeholder="e.g. Game shelf, top"></label>
         <label class="wide">Notes <input id="f-notes" placeholder="e.g. Player's Choice, Dad's save file"></label>
@@ -110,6 +116,16 @@
     .fields .wide { grid-column: 1 / -1; }
     #editor h3 { margin: 1.2rem 0 0.5rem; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.9rem; }
     .row-links { display: flex; gap: 1.2rem; margin-top: 0.5rem; }
+    .sub-label { font-size: 0.8rem; color: #999; margin-bottom: 0.3rem; }
+    #p-rows { list-style: none; padding: 0; margin: 0 0 0.5rem; }
+    #p-rows li { display: flex; align-items: center; gap: 1.2rem; padding: 0.4rem 0.3rem; border-top: 1px solid #262626; }
+    #p-rows li:first-child { border-top: none; }
+    #p-rows label { display: flex; flex-direction: row; align-items: center; gap: 0.45rem; cursor: pointer; font-size: 0.95rem; color: #ddd; }
+    #p-rows label.dig { font-size: 0.85rem; color: #999; margin-left: auto; }
+    #p-rows input { width: 18px; height: 18px; accent-color: #4a7c59; margin: 0; }
+    #p-rows li.off label.dig { opacity: 0.5; }
+    #p-rows li.off .pname { color: #888; }
+    #p-more { max-width: 16rem; }
 
     #results, #copies { list-style: none; padding: 0; margin: 0; }
     #results { margin-top: 0.6rem; }
@@ -309,6 +325,14 @@
         }).join(', ') + '.' : '';
         $('f-platform').innerHTML = platformOptions(c.platforms || [], c.platform_id);
         $('f-digital').checked = !!c.digital;
+        // A new game: tick every platform you have it on. Editing one copy: just that copy's.
+        $('multi').hidden = !!c.copy;
+        $('single-platform').hidden = $('single-digital').hidden = !c.copy;
+        if (!c.copy) {
+            rows = (c.platforms || []).map(function (id) { return { id: id, on: +c.platform_id === id, digital: false }; });
+            if (c.platform_id && !rows.some(function (r) { return r.id === +c.platform_id; })) rows.unshift({ id: +c.platform_id, on: true, digital: false });
+            renderRows();
+        }
         $('f-upc').value = c.upc || '';
         $('f-location').value = c.location || '';
         $('f-notes').value = c.notes || '';
@@ -323,10 +347,34 @@
         }
         $('editor').hidden = false;
         $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (!c.platform_id) $('f-platform').focus();
+        if (c.copy && !c.platform_id) $('f-platform').focus();
     }
 
     function closeEditor() { current = null; $('editor').hidden = true; }
+
+    var rows = [];   // [{id, on, digital}] for a new game
+    function renderRows() {
+        $('p-rows').innerHTML = rows.map(function (r, i) {
+            return '<li class="' + (r.on ? '' : 'off') + '"><label><input type="checkbox" data-on="' + i + '"' + (r.on ? ' checked' : '') + '>' +
+                '<span class="pname">' + esc(platformName(r.id)) + '</span></label>' +
+                '<label class="dig"><input type="checkbox" data-dig="' + i + '"' + (r.digital ? ' checked' : '') + '> Digital</label></li>';
+        }).join('') || '<li class="hint" style="border: none;">IGDB doesn’t list this game on our platforms. Add one below.</li>';
+        var listed = rows.map(function (r) { return r.id; });
+        $('p-more').innerHTML = '<option value="">' + (rows.length ? 'Another platform...' : 'Add a platform...') + '</option>' +
+            PLATFORMS.filter(function (p) { return listed.indexOf(p.id) === -1; })
+                .map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('');
+    }
+    $('p-rows').addEventListener('change', function (e) {
+        var d = e.target.dataset;
+        if (d.on != null) rows[+d.on].on = e.target.checked;
+        if (d.dig != null) { rows[+d.dig].digital = e.target.checked; if (e.target.checked) rows[+d.dig].on = true; }
+        renderRows();
+    });
+    $('p-more').addEventListener('change', function () {
+        if (!this.value) return;
+        rows.push({ id: +this.value, on: true, digital: false });
+        renderRows();
+    });
 
     $('e-others').addEventListener('click', function (e) { if (e.target.dataset.open) openCopy(+e.target.dataset.open); });
 
@@ -346,17 +394,27 @@
     }
 
     $('save-button').addEventListener('click', function () {
-        if (!$('f-platform').value) { alert('Which platform is it on?'); $('f-platform').focus(); return; }
         var body = {
-            igdb_id: current.igdb_id, platform_id: +$('f-platform').value, digital: $('f-digital').checked,
+            igdb_id: current.igdb_id,
             upc: $('f-upc').value.trim(), location: $('f-location').value.trim(), notes: $('f-notes').value.trim()
         };
+        var label;
+        if (current.copy) {
+            if (!$('f-platform').value) { alert('Which platform is it on?'); $('f-platform').focus(); return; }
+            body.platform_id = +$('f-platform').value;
+            body.digital = $('f-digital').checked;
+            label = platformName(body.platform_id) + (body.digital ? ', digital' : '');
+        } else {
+            body.platforms = rows.filter(function (r) { return r.on; }).map(function (r) { return { platform_id: r.id, digital: r.digital }; });
+            if (!body.platforms.length) { alert('Tick the platforms you have it on.'); return; }
+            label = body.platforms.map(function (p) { return platformName(p.platform_id) + (p.digital ? ' (digital)' : ''); }).join(', ');
+        }
         var name = current.name, isNew = !current.copy;
         $('save-button').disabled = true;
         api(current.copy ? '/admin/api/videogames/copies/' + current.copy : '/admin/api/videogames/copies',
             json(current.copy ? 'PUT' : 'POST', body))
             .then(function () {
-                status((isNew ? 'Added “' : 'Saved “') + name + '” (' + platformName(body.platform_id) + (body.digital ? ', digital' : '') + ').');
+                status((isNew ? 'Added “' : 'Saved “') + name + '” (' + label + ').');
                 closeEditor();
                 $('results').innerHTML = '';
                 $('find').value = '';

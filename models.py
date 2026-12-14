@@ -432,3 +432,27 @@ class VideoGameCopy(db.Model):
 
     game = db.relationship('VideoGame', backref=db.backref(
         'copies', lazy=True, cascade='all, delete-orphan', order_by='VideoGameCopy.id'))
+
+
+class GameGroup(db.Model):
+    """A run of games the Arcade shelves together in A–Z, in an order we set:
+    a series in release or story order, or several series merged."""
+    __tablename__ = 'game_groups'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+
+
+class GameGroupMember(db.Model):
+    """A game in a group, at its place in the order. A game is in one group at most."""
+    __tablename__ = 'game_group_members'
+
+    game_id = db.Column(db.Integer, db.ForeignKey('video_games.id', ondelete='CASCADE'), primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey('game_groups.id', ondelete='CASCADE'), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+
+    group = db.relationship('GameGroup', backref=db.backref(
+        'members', lazy=True, cascade='all, delete-orphan', order_by='GameGroupMember.position'))
+    game = db.relationship('VideoGame', backref=db.backref('group_member', uselist=False, lazy=True,
+                                                            cascade='all, delete-orphan'))

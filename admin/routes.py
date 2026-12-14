@@ -815,10 +815,10 @@ def videogame_details(igdb_id):
 @login_required
 def add_game_copy():
     try:
-        copy = game_lookup.save_copy(request.get_json(silent=True) or {})
+        copies = game_lookup.add_copies(request.get_json(silent=True) or {})
     except game_lookup.GameError as e:
         return _game_error(e, 400)
-    return jsonify({'copy': game_lookup.copy_dict(copy)})
+    return jsonify({'copies': [game_lookup.copy_dict(c) for c in copies]})
 
 @admin_bp.route('/api/videogames/copies/<int:id>', methods=['PUT'])
 @login_required
@@ -835,6 +835,43 @@ def update_game_copy(id):
 def delete_game_copy(id):
     game_lookup.delete_copy(db.get_or_404(VideoGameCopy, id))
     return jsonify({'ok': True})
+
+@admin_bp.route('/videogames/shelf-order')
+@login_required
+def videogame_order_admin():
+    return render_template('admin/game_order.html')
+
+@admin_bp.route('/api/videogames/groups')
+@login_required
+def list_game_groups():
+    return jsonify(game_lookup.groups_state())
+
+@admin_bp.route('/api/videogames/groups', methods=['POST'])
+@login_required
+def add_game_group():
+    try:
+        group = game_lookup.save_group(request.get_json(silent=True) or {})
+    except game_lookup.GameError as e:
+        return _game_error(e, 400)
+    return jsonify(dict(game_lookup.groups_state(), saved=group.id))
+
+@admin_bp.route('/api/videogames/groups/<int:id>', methods=['PUT'])
+@login_required
+def update_game_group(id):
+    from models import GameGroup
+    group = db.get_or_404(GameGroup, id)
+    try:
+        game_lookup.save_group(request.get_json(silent=True) or {}, group=group)
+    except game_lookup.GameError as e:
+        return _game_error(e, 400)
+    return jsonify(dict(game_lookup.groups_state(), saved=id))
+
+@admin_bp.route('/api/videogames/groups/<int:id>', methods=['DELETE'])
+@login_required
+def delete_game_group(id):
+    from models import GameGroup
+    game_lookup.delete_group(db.get_or_404(GameGroup, id))
+    return jsonify(game_lookup.groups_state())
 
 @admin_bp.route('/api/videogames/games/<int:id>', methods=['PATCH'])
 @login_required

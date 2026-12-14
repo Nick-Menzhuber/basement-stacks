@@ -1,0 +1,262 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<p style="margin: 0 0 0.4rem;"><a href="/admin/videogames" style="color: #888; font-size: 0.85rem;">← Video games</a></p>
+<h2 style="margin-top: 0;">Arcade shelf order</h2>
+<p class="hint" style="margin-top: -0.4rem;">
+    Group a series so it shelves together in A–Z, under the group’s name, in the order you set.
+    Release order to start; drag for story order, or merge series into one run.
+</p>
+<p id="status" role="status"></p>
+
+<section id="editor" class="panel" hidden>
+    <label class="field">Group name <input id="g-name" placeholder="e.g. Assassin's Creed"></label>
+    <p class="hint">The group shelves under this name in A–Z.</p>
+
+    <div class="sub">Order <span class="hint" style="margin: 0;">Drag ☰, or use the arrows</span></div>
+    <ul id="g-games"></ul>
+
+    <div class="row add-game">
+        <input id="game-q" placeholder="Add a game from the Arcade..." autocomplete="off" aria-label="Add a game">
+    </div>
+    <ul id="game-matches"></ul>
+
+    <div class="actions">
+        <button type="button" id="save">Save group</button>
+        <button type="button" id="cancel" class="secondary">Cancel</button>
+        <button type="button" id="reset" class="danger" hidden>Ungroup</button>
+    </div>
+</section>
+
+<section>
+    <div class="head-row">
+        <h3>Your groups</h3>
+        <button type="button" id="new-group" class="secondary small">New group</button>
+    </div>
+    <ul id="groups" class="rows"></ul>
+    <p id="no-groups" class="hint" hidden>None yet. Pick a series below, or start a new group.</p>
+
+    <h3>Series from IGDB</h3>
+    <p class="hint">Games you have two or more of from the same IGDB series. Open one to check it, then save.</p>
+    <ul id="suggestions" class="rows"></ul>
+    <p id="no-suggestions" class="hint" hidden>Nothing left to group.</p>
+</section>
+
+<style>
+    [hidden] { display: none !important; }
+    .hint { color: #777; font-size: 0.85rem; margin: 0.4rem 0 0; }
+    #status { color: #bbb; font-size: 0.9rem; }
+    #status:empty { display: none; }
+    #status.error { color: #e08a7a; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+    input {
+        padding: 0.55rem; background: #222; border: 1px solid #444; color: #eee;
+        border-radius: 4px; font-size: 1rem; font-family: inherit; width: 100%;
+    }
+    .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: #999; }
+    .row { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    button {
+        padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none;
+        border-radius: 4px; cursor: pointer; font-size: 0.95rem; white-space: nowrap;
+    }
+    button.secondary { background: #444; color: #eee; }
+    button.danger { background: #7c3a3a; margin-left: auto; }
+    button.small { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .sub { margin: 1.1rem 0 0.3rem; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.8rem; display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
+
+    #g-games, #game-matches, .rows { list-style: none; padding: 0; margin: 0; }
+    .t { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.2rem; border-top: 1px solid #262626; background: #1a1a1a; }
+    .t:first-child { border-top: none; }
+    .t .num { width: 1.6rem; text-align: right; color: #666; font-size: 0.8rem; flex: 0 0 auto; }
+    .handle { cursor: grab; color: #777; font-size: 1.2rem; padding: 0.2rem 0.4rem; touch-action: none; user-select: none; }
+    .box { width: 32px; height: 45px; flex: 0 0 auto; background: #262626; border-radius: 2px; overflow: hidden; }
+    .box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+    .info .name { font-size: 0.92rem; }
+    .info .meta { font-size: 0.76rem; color: #888; }
+    .t .arrows { display: flex; gap: 0.2rem; }
+    .t .arrows button, .t .x { background: #2a2a2a; color: #aaa; padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+    .t .x { background: none; font-size: 1.15rem; color: #777; }
+    .t .x:hover { color: #e08a7a; }
+    .sortable-ghost { opacity: 0.35; }
+    .sortable-chosen { background: #24302a; }
+    .add-game { margin-top: 0.9rem; }
+    #game-matches .t { cursor: pointer; }
+    #game-matches .t:hover { background: #202020; }
+    .actions { display: flex; gap: 0.5rem; margin-top: 1.1rem; }
+
+    .head-row { display: flex; align-items: center; justify-content: space-between; }
+    h3 { font-size: 1rem; color: #ccc; margin: 1.4rem 0 0.4rem; }
+    .rows li { display: flex; align-items: center; gap: 0.8rem; padding: 0.6rem 0.25rem; border-top: 1px solid #262626; cursor: pointer; }
+    .rows li:hover { background: #1a1a1a; }
+    .rows .boxes { display: flex; flex: 0 0 84px; }
+    .rows .boxes .box + .box { margin-left: -16px; box-shadow: -2px 0 4px rgba(0,0,0,0.5); }
+    .rows .go { color: #888; font-size: 0.85rem; white-space: nowrap; }
+
+    @media (max-width: 600px) {
+        main { padding: 1rem; }
+        .t .arrows { flex-direction: column; }
+    }
+</style>
+
+<script src="/static/vendor/sortable-1.15.7.min.js"></script>
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var state = { groups: [], suggestions: [], games: [] };
+    var edit = null;     // {id, name, games: [brief]}
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function status(text, isError) { $('status').textContent = text || ''; $('status').className = isError ? 'error' : ''; }
+    function api(url, options) {
+        return fetch(url, options).then(function (r) {
+            if (r.redirected) { location.href = '/admin/login?next=/admin/videogames/shelf-order'; throw new Error('login'); }
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) throw new Error(body.error || 'Something went wrong');
+                return body;
+            });
+        });
+    }
+    function box(url) { return '<span class="box">' + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy">' : '') + '</span>'; }
+    function boxes(games) { return '<span class="boxes">' + games.slice(0, 4).map(function (g) { return box(g.cover); }).join('') + '</span>'; }
+    function names(games) { return games.map(function (g) { return g.name; }).join(' · '); }
+
+    function load(body) {
+        if (body) { state = body; render(); return; }
+        api('/admin/api/videogames/groups').then(function (b) { state = b; render(); }).catch(function (e) { status(e.message, true); });
+    }
+
+    function render() {
+        $('groups').innerHTML = state.groups.map(function (g) {
+            return '<li data-group="' + g.id + '">' + boxes(g.games) +
+                '<span class="info"><span class="name">' + esc(g.name) + '</span>' +
+                '<span class="meta">' + esc(g.games.length + ' games: ' + names(g.games)) + '</span></span>' +
+                '<span class="go">Edit</span></li>';
+        }).join('');
+        $('no-groups').hidden = state.groups.length > 0;
+        $('suggestions').innerHTML = state.suggestions.map(function (s, i) {
+            return '<li data-suggestion="' + i + '">' + boxes(s.games) +
+                '<span class="info"><span class="name">' + esc(s.name) + '</span>' +
+                '<span class="meta">' + esc(s.games.length + ' games: ' + names(s.games)) + '</span></span>' +
+                '<span class="go">Group these</span></li>';
+        }).join('');
+        $('no-suggestions').hidden = state.suggestions.length > 0;
+    }
+
+    $('groups').addEventListener('click', function (e) {
+        var li = e.target.closest('li');
+        if (!li) return;
+        var g = state.groups.filter(function (x) { return x.id === +li.dataset.group; })[0];
+        open({ id: g.id, name: g.name, games: g.games.slice() });
+    });
+    $('suggestions').addEventListener('click', function (e) {
+        var li = e.target.closest('li');
+        if (!li) return;
+        var s = state.suggestions[+li.dataset.suggestion];
+        open({ id: null, name: s.name, games: s.games.slice() });
+    });
+    $('new-group').addEventListener('click', function () {
+        open({ id: null, name: '', games: [] });
+        $('g-name').focus();
+    });
+
+    // ---- Editor ----
+
+    function open(group) {
+        edit = group;
+        $('g-name').value = group.name;
+        $('reset').hidden = !group.id;
+        $('editor').hidden = false;
+        $('game-q').value = '';
+        $('game-matches').innerHTML = '';
+        status('');
+        renderEditor();
+        $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function close() { edit = null; $('editor').hidden = true; }
+
+    function renderEditor() {
+        $('g-games').innerHTML = edit.games.map(function (g, i) {
+            return '<li class="t" data-id="' + g.id + '"><span class="handle" aria-hidden="true">☰</span><span class="num">' + (i + 1) + '</span>' +
+                box(g.cover) + '<span class="info"><span class="name">' + esc(g.name) + '</span><span class="meta">' + esc(g.year || '') + '</span></span>' +
+                '<span class="arrows"><button type="button" data-up="' + i + '" aria-label="Move up"' + (i ? '' : ' disabled') + '>▲</button>' +
+                '<button type="button" data-down="' + i + '" aria-label="Move down"' + (i < edit.games.length - 1 ? '' : ' disabled') + '>▼</button></span>' +
+                '<button type="button" class="x" data-remove="' + i + '" aria-label="Take it out of the group">×</button></li>';
+        }).join('') || '<li class="hint" style="padding: 0.4rem 0;">No games yet. Add some below.</li>';
+    }
+
+    new Sortable($('g-games'), {
+        handle: '.handle', animation: 150,
+        onEnd: function () {
+            var byId = {};
+            edit.games.forEach(function (g) { byId[g.id] = g; });
+            edit.games = Array.prototype.map.call($('g-games').querySelectorAll('.t'), function (li) { return byId[+li.dataset.id]; });
+            renderEditor();
+        }
+    });
+
+    $('g-games').addEventListener('click', function (e) {
+        var d = e.target.dataset, list = edit.games, i;
+        if (d.up) { i = +d.up; list.splice(i - 1, 0, list.splice(i, 1)[0]); }
+        else if (d.down) { i = +d.down; list.splice(i + 1, 0, list.splice(i, 1)[0]); }
+        else if (d.remove) { list.splice(+d.remove, 1); }
+        else return;
+        renderEditor();
+    });
+
+    $('game-q').addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        if (!q) { $('game-matches').innerHTML = ''; return; }
+        var matches = state.games.filter(function (g) {
+            return (g.name + ' ' + (g.franchise || '')).toLowerCase().indexOf(q) !== -1 &&
+                !edit.games.some(function (x) { return x.id === g.id; });
+        }).slice(0, 8);
+        $('game-matches').innerHTML = matches.map(function (g) {
+            var where = g.group_id ? state.groups.filter(function (x) { return x.id === g.group_id; })[0] : null;
+            return '<li class="t" data-id="' + g.id + '">' + box(g.cover) + '<span class="info"><span class="name">' + esc(g.name) + '</span>' +
+                '<span class="meta">' + esc([g.year, where && (!edit.id || where.id !== edit.id) ? 'now in ' + where.name : null].filter(Boolean).join(' · ')) + '</span></span></li>';
+        }).join('') || '<li class="hint">No game in the Arcade matches.</li>';
+    });
+
+    $('game-matches').addEventListener('click', function (e) {
+        var li = e.target.closest('.t');
+        if (!li) return;
+        var g = state.games.filter(function (x) { return x.id === +li.dataset.id; })[0];
+        // Slot it in by year, which is usually right; drag it if not
+        var at = edit.games.findIndex(function (x) { return (x.year || 9999) > (g.year || 9999); });
+        edit.games.splice(at === -1 ? edit.games.length : at, 0, g);
+        $('game-q').value = '';
+        $('game-matches').innerHTML = '';
+        renderEditor();
+    });
+
+    $('save').addEventListener('click', function () {
+        var name = $('g-name').value.trim();
+        var body = { name: name, order: edit.games.map(function (g) { return g.id; }) };
+        $('save').disabled = true;
+        api(edit.id ? '/admin/api/videogames/groups/' + edit.id : '/admin/api/videogames/groups',
+            { method: edit.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (b) { status('Saved “' + name + '”. The Arcade shelves it in this order now.'); close(); load(b); })
+            .catch(function (err) { if (err.message !== 'login') alert(err.message); })
+            .then(function () { $('save').disabled = false; });
+    });
+
+    $('cancel').addEventListener('click', function () { close(); status(''); });
+
+    $('reset').addEventListener('click', function () {
+        if (!confirm('Ungroup “' + edit.name + '”? Its games go back to shelving under their own names.')) return;
+        var name = edit.name;
+        api('/admin/api/videogames/groups/' + edit.id, { method: 'DELETE' })
+            .then(function (b) { status('“' + name + '” is ungrouped.'); close(); load(b); })
+            .catch(function (err) { alert(err.message); });
+    });
+
+    load();
+})();
+</script>
+{% endblock %}

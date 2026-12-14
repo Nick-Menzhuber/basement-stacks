@@ -64,16 +64,17 @@
 
         function matches(t) {
             if (state.q) {
-                var hay = (t.name + ' ' + (t.developer || '') + ' ' + (t.franchise || '') + ' ' + t.platform).toLowerCase();
+                var hay = (t.name + ' ' + (t.developer || '') + ' ' + (t.franchise || '') + ' ' + t.platforms.join(' ')).toLowerCase();
                 if (hay.indexOf(state.q) === -1) return false;
             }
-            if (state.platform === 'digital') return t.icons.some(function (i) { return i.title === 'Digital'; });
-            if (state.platform && t.platform !== state.platform) return false;
+            if (state.platform === 'digital') return t.digital;
+            if (state.platform && t.platforms.indexOf(state.platform) === -1) return false;
             return true;
         }
 
         var SORTS = {
-            name: function (a, b) { return a.sort.localeCompare(b.sort) || (a.year || 0) - (b.year || 0) || a.platform.localeCompare(b.platform); },
+            // A series shelves together, in the order set in the admin tool
+            name: function (a, b) { return a.sort.localeCompare(b.sort) || a.rank - b.rank || (a.year || 0) - (b.year || 0); },
             newest: function (a, b) { return (b.year || 0) - (a.year || 0) || a.sort.localeCompare(b.sort); },
             oldest: function (a, b) { return (a.year || 9999) - (b.year || 9999) || a.sort.localeCompare(b.sort); },
             added: function (a, b) { return (b.added || '').localeCompare(a.added || ''); },
@@ -84,7 +85,7 @@
             var icons = t.icons.map(function (i) {
                 return '<img src="' + esc(i.src) + '" class="format-icon" alt="' + esc(i.title) + '" title="' + esc(i.title) + '">';
             }).join('');
-            var meta = [t.year, t.platform].filter(Boolean).map(esc).join(' · ');
+            var meta = [t.year].concat(t.platforms).filter(Boolean).map(esc).join(' · ');
             var chips = t.players ? '<span class="game-chip">' + esc(t.players) + '</span>' : '';
             var tag = t.url ? 'a' : 'div';
             return '<' + tag + ' class="game-card movie-card arcade-card" id="title-' + t.id + '"' +
@@ -98,9 +99,7 @@
 
         var shown = [];
         function count(n) {
-            var games = {};
-            TITLES.forEach(function (t) { games[t.game_id] = 1; });
-            var all = Object.keys(games).length;
+            var all = TITLES.length;
             var label = all + (all === 1 ? ' game' : ' games');
             return n === TITLES.length ? label : n + ' of ' + TITLES.length;
         }
