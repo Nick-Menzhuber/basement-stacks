@@ -1,0 +1,180 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Already seen <span id="count" class="count"></span>
+    <a href="/admin/watching" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">← Watching</a></h2>
+
+<p class="hint" style="margin-top: 0;">Everything on the shelf <span id="for-who"></span> hasn't logged yet. Tap what's been seen, then save:
+    each is logged once with no date (a show: every aired episode). It counts as watched on the site, without landing in Now watching.</p>
+
+<div id="people" class="bar-row" hidden>
+    <span class="bar-label">For</span>
+    <span id="viewer-pills"></span>
+</div>
+
+<div class="bar-row">
+    <input type="text" id="filter" placeholder="Filter by title…" autocomplete="off" aria-label="Filter">
+    <span class="pills" id="kind-pills">
+        <button type="button" class="pill active" data-kind="">Both</button>
+        <button type="button" class="pill" data-kind="movie">Movies</button>
+        <button type="button" class="pill" data-kind="tv">TV</button>
+    </span>
+</div>
+
+<div id="grid"></div>
+<p id="empty" class="hint" hidden>Nothing left: everything on the shelf is logged as seen.</p>
+
+<div id="savebar" hidden>
+    <span id="picked"></span>
+    <button type="button" class="link" id="clear">Clear</button>
+    <button type="button" id="save">Mark as seen</button>
+</div>
+<p id="status" role="status"></p>
+
+<style>
+    [hidden] { display: none !important; }
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .hint { color: #888; font-size: 0.85rem; line-height: 1.45; }
+    .bar-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
+    .bar-label { font-size: 0.8rem; color: #888; }
+    #filter { flex: 1 1 12rem; padding: 0.5rem; background: #222; border: 1px solid #444; color: #eee; border-radius: 4px; font-size: 1rem; }
+    button { padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.95rem; }
+    button.link { background: none; color: #999; padding: 0.2rem 0; text-decoration: underline; font-size: 0.85rem; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .pill { background: #262626; color: #bbb; border: 1px solid #3a3a3a; padding: 0.35rem 0.8rem; border-radius: 999px; font-size: 0.85rem; }
+    .pill.active { background: #4a7c59; border-color: #4a7c59; color: #fff; }
+    #viewer-pills, .pills { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+
+    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 14px; padding-bottom: 5rem; align-items: start; }
+    .tile { background: none; padding: 0; text-align: left; color: #ccc; position: relative; border-radius: 4px; display: flex; flex-direction: column; font-family: inherit; }
+    .tile .poster { width: 100%; }
+    .tile .poster { aspect-ratio: 2 / 3; background: #262626; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 0.8rem; color: #888; padding: 0; outline: 3px solid transparent; outline-offset: -3px; transition: outline-color 0.1s; }
+    .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity 0.1s; }
+    .tile .name { display: block; font-size: 0.78rem; margin-top: 0.35rem; line-height: 1.25; }
+    .tile .meta { display: block; font-size: 0.7rem; color: #777; }
+    .tile .check { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(20,20,20,0.75); border: 2px solid #aaa; color: transparent; font-size: 0.8rem; line-height: 20px; text-align: center; }
+    .tile.on .poster { outline-color: #4a7c59; }
+    .tile.on img { opacity: 0.75; }
+    .tile.on .check { background: #4a7c59; border-color: #4a7c59; color: #fff; }
+
+    #savebar { position: fixed; left: 0; right: 0; bottom: 0; background: #1a1a1a; border-top: 1px solid #333; padding: 0.8rem 1.5rem; display: flex; align-items: center; gap: 1rem; justify-content: flex-end; z-index: 5; }
+    #picked { margin-right: auto; color: #ccc; }
+    #status { color: #bbb; font-size: 0.9rem; }
+    #status.error { color: #e08a7a; }
+    @media (max-width: 600px) {
+        #grid { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        #savebar { padding: 0.7rem 1rem; }
+    }
+</style>
+
+<script>
+(function () {
+    var who = new URLSearchParams(location.search).get('viewer');
+    var titles = [], picked = {}, kind = '';
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+    }
+    function api(method, url, body) {
+        var opts = { method: method, headers: {} };
+        if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+        return fetch(url, opts).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+                if (!r.ok) throw new Error(d.error || 'Something went wrong (' + r.status + ')');
+                return d;
+            });
+        });
+    }
+    function status(text, err) { $('status').textContent = text || ''; $('status').classList.toggle('error', !!err); }
+
+    function load() {
+        return api('GET', '/admin/api/watching/catch-up' + (who ? '?viewer=' + encodeURIComponent(who) : '')).then(function (d) {
+            if (!d.viewers.length) { location.href = '/admin/watching'; return; }
+            who = d.viewer;
+            titles = d.titles;
+            picked = {};
+            $('for-who').textContent = who;
+            $('people').hidden = d.viewers.length < 2;
+            $('viewer-pills').innerHTML = d.viewers.map(function (n) {
+                return '<button type="button" class="pill' + (n === who ? ' active' : '') + '" data-viewer="' + esc(n) + '">' + esc(n) + '</button>';
+            }).join('');
+            render();
+        }).catch(function (e) { status(e.message, true); });
+    }
+
+    function render() {
+        var f = $('filter').value.trim().toLowerCase();
+        var list = titles.filter(function (t) {
+            return (!kind || t.kind === kind) && (!f || t.name.toLowerCase().indexOf(f) !== -1);
+        });
+        $('grid').innerHTML = list.map(function (t) {
+            var meta = [t.year, t.kind === 'tv' ? (t.partly ? 'TV · partly seen' : 'TV') : null].filter(Boolean).join(' · ');
+            return '<button type="button" class="tile' + (picked[t.id] ? ' on' : '') + '" data-id="' + t.id + '" aria-pressed="' + !!picked[t.id] + '">' +
+                '<span class="poster">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : esc(t.name)) + '</span>' +
+                '<span class="check">✓</span>' +
+                '<span class="name">' + esc(t.name) + '</span><span class="meta">' + esc(meta) + '</span></button>';
+        }).join('');
+        $('count').textContent = titles.length + ' to go';
+        $('empty').hidden = titles.length > 0;
+        var n = Object.keys(picked).length;
+        $('savebar').hidden = n === 0;
+        $('picked').textContent = n + ' picked';
+    }
+
+    $('grid').addEventListener('click', function (e) {
+        var tile = e.target.closest('.tile');
+        if (!tile) return;
+        var id = tile.dataset.id;
+        if (picked[id]) delete picked[id]; else picked[id] = true;
+        tile.classList.toggle('on', !!picked[id]);
+        tile.setAttribute('aria-pressed', !!picked[id]);
+        var n = Object.keys(picked).length;
+        $('savebar').hidden = n === 0;
+        $('picked').textContent = n + ' picked';
+    });
+    $('filter').addEventListener('input', render);
+    $('kind-pills').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-kind]');
+        if (!b) return;
+        kind = b.dataset.kind;
+        $('kind-pills').querySelectorAll('.pill').forEach(function (p) { p.classList.toggle('active', p === b); });
+        render();
+    });
+    $('viewer-pills').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-viewer]');
+        if (!b || b.dataset.viewer === who) return;
+        if (Object.keys(picked).length && !confirm('Drop what you picked for ' + who + '?')) return;
+        who = b.dataset.viewer;
+        load();
+    });
+    $('clear').addEventListener('click', function () { picked = {}; render(); });
+
+    // Shows look up their episodes on TMDB, so save in small batches
+    $('save').addEventListener('click', function () {
+        var ids = Object.keys(picked).map(Number), total = ids.length, marked = 0;
+        $('save').disabled = true;
+        function next() {
+            if (!ids.length) return Promise.resolve();
+            var batch = ids.splice(0, 10);
+            status('Saving… ' + (total - ids.length) + ' of ' + total);
+            return api('POST', '/admin/api/watching/catch-up', { viewer: who, ids: batch }).then(function (d) {
+                marked += d.marked;
+                return next();
+            });
+        }
+        next().then(function () {
+            status('Marked ' + marked + ' as seen' + (marked < total ? ' (' + (total - marked) + ' had nothing to mark: TMDB lists no aired episodes yet)' : '') + '.');
+        }).catch(function (e) {
+            status(e.message + ' What was saved stays saved; pick the rest again.', true);
+        }).then(function () {
+            $('save').disabled = false;
+            return load();
+        });
+    });
+
+    load();
+})();
+</script>
+{% endblock %}

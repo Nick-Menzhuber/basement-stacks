@@ -30,7 +30,7 @@
                 {% for f in formats %}<option>{{ f }}</option>{% endfor %}
             </select>
         </label>
-        <label>Barcode <input id="f-upc" inputmode="numeric"></label>
+        <label id="upc-label">Barcode <input id="f-upc" inputmode="numeric"></label>
         <label>Where it lives <input id="f-location" list="locations" placeholder="e.g. TV cabinet"></label>
         <label>Notes <input id="f-notes" placeholder="e.g. Steelbook, signed"></label>
     </div>
@@ -245,6 +245,7 @@
         $('f-upc').value = data.upc || '';
         $('f-location').value = data.location || '';
         $('f-notes').value = data.notes || '';
+        formatChanged();
         $('product').hidden = !data.product;
         $('product').textContent = data.product ? 'The barcode says: “' + data.product + '”' : '';
         $('suggest').innerHTML = '';
@@ -486,11 +487,20 @@
         }
     });
 
+    // Digital: no barcode; "where it lives" is the store or app
+    function formatChanged() {
+        var digital = $('f-format').value === 'Digital';
+        $('upc-label').hidden = digital;
+        $('f-location').placeholder = digital ? 'e.g. Apple TV, Movies Anywhere' : 'e.g. TV cabinet';
+    }
+    $('f-format').addEventListener('change', formatChanged);
+
     // ---- Save / delete ----
 
     $('save-button').addEventListener('click', function () {
         var body = {
-            name: $('f-name').value, format: $('f-format').value, upc: $('f-upc').value,
+            name: $('f-name').value, format: $('f-format').value,
+            upc: $('f-format').value === 'Digital' ? '' : $('f-upc').value,
             location: $('f-location').value, notes: $('f-notes').value,
             contents: contents.map(function (c) { return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, seasons: c.seasons }; })
         };

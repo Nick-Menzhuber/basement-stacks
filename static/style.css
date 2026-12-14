@@ -1166,3 +1166,17 @@ body { position: relative; }
 @media (max-width: 640px) {
     .shelf-heading { padding: 0 4px; }
 }
+
+/* The Screening Room's tabs: the shelf, what we've watched, the watchlist */
+#room-tabs { display: flex; gap: 22px; padding: 0 20px; margin: 4px 0 14px; border-bottom: 1px solid #333333; }
+#room-tabs a {
+    color: #888888; text-decoration: none; padding: 8px 0 10px; font-size: 0.95rem;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+#room-tabs a:hover { color: #dddddd; }
+#room-tabs a.active { color: #f0f0f0; border-bottom-color: #e8e1d3; }
+.game-chip.streamed { color: #9aa7b8; border-color: #3a4350; }
+.filter-group[hidden] { display: none; }
+@media (max-width: 640px) {
+    #room-tabs { padding: 0 4px; gap: 18px; }
+}

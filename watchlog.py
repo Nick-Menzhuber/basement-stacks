@@ -9,12 +9,15 @@ dates and the log itself stay in the admin tool.
 import json
 from datetime import datetime, timedelta, timezone
 
-from models import db, Title, Watch, WatchlistEntry, TvSeason, DisplaySetting
+from models import db, Title, Watch, WatchlistEntry, TvSeason, DisplaySetting, VideoItemTitle
 import movies
 
 MAX_VIEWERS = 8
 # A show counts as "now watching" while someone's watched it this recently
 NOW_WATCHING_DAYS = 30
+# ...but once caught up, only this long: watching weekly keeps a show on, and
+# a finished season drops off
+CAUGHT_UP_DAYS = 10
 # and stays in the admin's Up Next this long
 UP_NEXT_DAYS = 180
 # How old a show's season list can get before TMDB is asked again
@@ -243,10 +246,11 @@ def progress(title, who):
             'seen': sum(s['seen'] for s in out), 'total': total}
 
 
-def _recent_titles(kind, days, who=None):
+def _recent_titles(kind, days, who=None, dated_only=False):
     """{title_id: last watch} for titles watched in the last `days` days. A
-    watch with no date counts from when it was logged."""
-    when = db.func.coalesce(Watch.watched_at, Watch.created_at)
+    watch with no date counts from when it was logged, unless dated_only
+    (catching up on old seasons isn't watching something now)."""
+    when = Watch.watched_at if dated_only else db.func.coalesce(Watch.watched_at, Watch.created_at)
     query = (db.session.query(Watch.title_id, db.func.max(when))
              .join(Title, Title.id == Watch.title_id)
              .filter(Title.tmdb_type == kind, when >= _now() - timedelta(days=days)))
@@ -275,9 +279,10 @@ def up_next(who):
 
 
 def now_watching():
-    """Shows anyone's on lately and hasn't finished (or that are still airing).
-    For the public pages: no dates, no names."""
-    recent = _recent_titles('tv', NOW_WATCHING_DAYS)
+    """Shows anyone's in the middle of: watched in the last month with
+    episodes still to see, or caught up within the last 10 days (keeping up
+    with a show as it airs). For the public pages: no dates, no names."""
+    recent = _recent_titles('tv', NOW_WATCHING_DAYS, dated_only=True)
     if not recent:
         return []
     titles = Title.query.filter(Title.id.in_(recent), Title.hidden == False).all()
@@ -286,7 +291,7 @@ def now_watching():
         everyone = {(s, e) for s, e in db.session.query(Watch.season, Watch.episode)
                     .filter(Watch.title_id == t.id, Watch.season.isnot(None))}
         nxt = next_episode(t, None, everyone, refresh=False)
-        if nxt or not t.end_year:
+        if nxt or recent[t.id] >= _now() - timedelta(days=CAUGHT_UP_DAYS):
             out.append((recent[t.id], t, nxt))
     out.sort(key=lambda r: r[0], reverse=True)
     return [(t, nxt) for _, t, nxt in out]
@@ -371,3 +376,133 @@ def season_episodes(title, season):
     return [{'episode': e.get('episode_number'), 'name': e.get('name'),
              'air_date': e.get('air_date'), 'aired': e.get('episode_number') in aired}
             for e in d.get('episodes') or [] if e.get('episode_number')]
+
+
+# ---- The public Watched and Watchlist tabs ----
+
+def _years(title):
+    if title.tmdb_type == 'tv' and title.year:
+        if title.end_year and title.end_year != title.year:
+            return f'{title.year}–{title.end_year}'
+        return f'{title.year}–' if not title.end_year else str(title.year)
+    return str(title.year) if title.year else None
+
+
+def _public_card(title):
+    formats = sorted({c.item.format for c in title.copies if c.item.format}, key=movies._format_rank)
+    return {'id': title.id, 'kind': title.tmdb_type, 'name': title.name,
+            'sort': title.sort_name or movies.sort_name(title.name),
+            'year': title.year, 'years': _years(title),
+            'poster': movies.image(title.poster_path, 'w342'),
+            'formats': [movies.FORMAT_SHORT.get(f, f) for f in formats],
+            'owned': bool(title.copies),
+            'url': f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}'}
+
+
+def public_watched():
+    """Everything in the watch log, owned or streamed, for the Watched tab.
+    No dates and no names: `recent` is only an order (0 = most recent), and
+    watches with no date go last."""
+    last = dict(db.session.query(Watch.title_id, db.func.max(Watch.watched_at)).group_by(Watch.title_id).all())
+    if not last:
+        return []
+    plays = dict(db.session.query(Watch.title_id, db.func.count(Watch.id))
+                 .filter(Watch.season.is_(None)).group_by(Watch.title_id).all())
+    titles = (Title.query.filter(Title.id.in_(last), Title.hidden == False)
+              .options(db.selectinload(Title.copies).joinedload(VideoItemTitle.item),
+                       db.selectinload(Title.tv_seasons)).all())
+    seen_eps = {}
+    for tid, s, e in (db.session.query(Watch.title_id, Watch.season, Watch.episode)
+                      .filter(Watch.season.isnot(None)).distinct()):
+        seen_eps.setdefault(tid, set()).add((s, e))
+    watching = {t.id for t, _ in now_watching()}
+    order = sorted(titles, key=lambda t: (last[t.id] is None, -(last[t.id].timestamp() if last[t.id] else 0)))
+    rank = {t.id: i for i, t in enumerate(order)}
+    out = []
+    for t in titles:
+        card = _public_card(t)
+        card['recent'] = rank[t.id]
+        card['watching'] = t.id in watching
+        if t.tmdb_type == 'movie':
+            n = plays.get(t.id, 0)
+            card['plays'] = n
+            card['progress'] = f'Watched {n}×' if n > 1 else None
+        else:
+            seen = seen_eps.get(t.id, set())
+            card['plays'] = len(seen)
+            aired = [(s.season, e) for s in t.tv_seasons for e in range(1, s.episode_count + 1)]
+            seasons = len(t.tv_seasons)
+            if aired and set(aired) <= seen:
+                card['progress'] = None if card['watching'] else 'Seen it all'
+            else:
+                nxt = next_episode(t, None, seen, refresh=False)
+                at = nxt[0] if nxt else max((s for s, _ in seen), default=None)
+                card['progress'] = (f'Season {at} of {seasons}' if at and seasons > 1 else
+                                    f'{len(seen)} episode{"s" if len(seen) != 1 else ""}')
+        out.append(card)
+    return out
+
+
+def public_watchlist():
+    """Everything on anyone's watchlist, once each, newest first."""
+    rows = (db.session.query(WatchlistEntry.title_id, db.func.max(WatchlistEntry.added_at))
+            .group_by(WatchlistEntry.title_id).all())
+    if not rows:
+        return []
+    added = dict(rows)
+    titles = Title.query.filter(Title.id.in_(added), Title.hidden == False).options(db.selectinload(Title.copies).joinedload(VideoItemTitle.item)).all()
+    order = sorted(titles, key=lambda t: added[t.id], reverse=True)
+    rank = {t.id: i for i, t in enumerate(order)}
+    return [dict(_public_card(t), recent=rank[t.id]) for t in titles]
+
+
+# ---- Catching up: marking what's on the shelf that we've already seen ----
+
+def catch_up_candidates(who):
+    """Shelf titles this person hasn't logged as watched: movies never
+    watched, shows with aired episodes still unseen."""
+    titles = (Title.query.filter(Title.hidden == False, Title.copies.any())
+              .options(db.selectinload(Title.tv_seasons)).all())
+    movies_seen = {tid for (tid,) in db.session.query(Watch.title_id).filter(Watch.viewer == who,
+                                                                            Watch.season.is_(None)).distinct()}
+    seen_eps = {}
+    for tid, s, e in (db.session.query(Watch.title_id, Watch.season, Watch.episode)
+                      .filter(Watch.viewer == who, Watch.season.isnot(None)).distinct()):
+        seen_eps.setdefault(tid, set()).add((s, e))
+    out = []
+    for t in titles:
+        if t.tmdb_type == 'movie':
+            if t.id in movies_seen:
+                continue
+            some = False
+        else:
+            aired = {(s.season, e) for s in t.tv_seasons for e in range(1, s.episode_count + 1)}
+            seen = seen_eps.get(t.id, set())
+            if aired and aired <= seen:
+                continue
+            some = bool(seen)
+        out.append(dict(brief(t), poster=movies.image(t.poster_path, 'w185'), partly=some,
+                        sort=t.sort_name or movies.sort_name(t.name)))
+    out.sort(key=lambda c: c['sort'])
+    return out
+
+
+def catch_up(who, title_ids):
+    """Log each as seen, date unknown: a movie once, a show's every aired
+    episode not yet logged. Returns how many titles were marked."""
+    done = 0
+    for tid in title_ids:
+        title = db.session.get(Title, int(tid))
+        if not title:
+            continue
+        try:
+            if title.tmdb_type == 'movie':
+                if Watch.query.filter_by(title_id=title.id, viewer=who, season=None).first():
+                    continue
+                log({'title_id': title.id, 'viewer': who, 'when': 'unknown'})
+            else:
+                log({'title_id': title.id, 'viewer': who, 'when': 'unknown', 'all': True})
+            done += 1
+        except WatchError:
+            db.session.rollback()
+    return done

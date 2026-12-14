@@ -2,7 +2,8 @@
 
 {% block content %}
 <h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Watching <span id="count" class="count"></span>
-    <a href="/movies" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">The Screening Room →</a></h2>
+    <a href="/admin/watching/catch-up" id="catch-up-link" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">Already seen →</a>
+    <a href="/movies" style="font-size: 0.85rem; font-weight: normal; color: #aaa;">The Screening Room →</a></h2>
 
 <section id="first-name" class="panel" hidden>
     <p style="margin-top: 0;">Whose watch log is this? Add more people later if anyone else wants in.</p>
@@ -271,6 +272,7 @@
         if (!started) { $('first-input').focus(); return; }
         $('count').textContent = S.stats.movies + (S.stats.movies === 1 ? ' movie' : ' movies') + ' · ' +
             S.stats.episodes + (S.stats.episodes === 1 ? ' episode' : ' episodes');
+        $('catch-up-link').href = '/admin/watching/catch-up' + q();
         $('viewer-pills').innerHTML = S.viewers.map(function (n) {
             return '<button type="button" class="pill' + (n === who ? ' active' : '') + '" data-viewer="' + esc(n) + '">' + esc(n) + '</button>';
         }).join('');

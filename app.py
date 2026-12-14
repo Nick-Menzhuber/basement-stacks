@@ -506,16 +506,20 @@ def movie_shelf():
     cards = [movies.shelf_card(t, order) for t in titles]
     present = {f for c in cards for f in c['formats']}
     formats = [movies.FORMAT_SHORT[f] for f in movies.FORMATS if movies.FORMAT_SHORT[f] in present]
-    # From the watch log: shelf-level only (watched, watching), never dates or names
+    # From the watch log: watched / watching, what's been watched (on the
+    # shelf or streamed) and the watchlist. Never dates or names.
     import watchlog
     seen = watchlog.shelf_status()
     for c in cards:
         c['seen'] = seen.get(c['id'])
     watching = [{'id': t.id, 'name': t.name, 'poster': movies.image(t.poster_path, 'w342'),
-                 'season': nxt[0] if nxt else None, 'on_shelf': bool(t.copies),
+                 'season': nxt[0] if nxt else None, 'owned': bool(t.copies),
                  'url': f'https://www.themoviedb.org/tv/{t.tmdb_id}'}
                 for t, nxt in watchlog.now_watching()]
-    return render_template('movies.html', titles=cards, formats=formats, watching=watching)
+    watched = watchlog.public_watched()
+    wanted = watchlog.public_watchlist()
+    return render_template('movies.html', titles=cards, formats=formats, watching=watching,
+                           watched=watched, wanted=wanted)
 
 @app.route('/arcade')
 def arcade():

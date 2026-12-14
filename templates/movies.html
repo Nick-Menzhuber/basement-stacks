@@ -17,6 +17,14 @@
         <p id="collection-count"><span id="title-count"></span></p>
     </div>
 
+    {% if watched or wanted %}
+    <nav id="room-tabs" aria-label="The Screening Room">
+        <a href="#" data-tab="shelf" class="active">The Shelf</a>
+        {% if watched %}<a href="#watched" data-tab="watched">Watched</a>{% endif %}
+        {% if wanted %}<a href="#watchlist" data-tab="watchlist">Watchlist</a>{% endif %}
+    </nav>
+    {% endif %}
+
     <div id="controls">
         <div id="search-row">
             <div id="search-wrapper">
@@ -27,25 +35,31 @@
         </div>
 
         <div class="game-filters">
-            <div class="filter-group" data-filter="kind">
+            <div class="filter-group" data-filter="kind" data-tabs="shelf watched watchlist">
                 <span class="filter-label">Show</span>
                 <button class="scope-pill active" data-value="">Everything</button>
                 <button class="scope-pill" data-value="movie">Movies</button>
                 <button class="scope-pill" data-value="tv">TV</button>
             </div>
-            <div class="filter-group" data-filter="format">
+            <div class="filter-group" data-filter="format" data-tabs="shelf">
                 <span class="filter-label">Format</span>
                 <button class="scope-pill active" data-value="">Any</button>
                 {% for f in formats %}<button class="scope-pill" data-value="{{ f }}">{{ f }}</button>
                 {% endfor %}
             </div>
-            <div class="filter-group" data-filter="seen" id="seen-filter" hidden>
+            <div class="filter-group" data-filter="seen" data-tabs="shelf" id="seen-filter">
                 <span class="filter-label">Seen it</span>
                 <button class="scope-pill active" data-value="">Either</button>
                 <button class="scope-pill" data-value="yes">Watched</button>
                 <button class="scope-pill" data-value="no">Not yet</button>
             </div>
-            <div class="filter-group" data-filter="sort">
+            <div class="filter-group" data-filter="where" data-tabs="watched watchlist">
+                <span class="filter-label">Where</span>
+                <button class="scope-pill active" data-value="">Anywhere</button>
+                <button class="scope-pill" data-value="owned">On the shelf</button>
+                <button class="scope-pill" data-value="streamed" data-label-watchlist="Not on the shelf">Streamed</button>
+            </div>
+            <div class="filter-group" data-filter="sort" data-tabs="shelf">
                 <span class="filter-label">Sort</span>
                 <button class="scope-pill active" data-value="name">A–Z</button>
                 <button class="scope-pill" data-value="newest">Newest</button>
@@ -53,22 +67,37 @@
                 <button class="scope-pill" data-value="added">Recently added</button>
                 <button class="scope-pill" data-value="shuffle">Shuffled</button>
             </div>
+            <div class="filter-group" data-filter="sort" data-tabs="watched">
+                <span class="filter-label">Sort</span>
+                <button class="scope-pill active" data-value="recent">Recently watched</button>
+                <button class="scope-pill" data-value="name">A–Z</button>
+                <button class="scope-pill" data-value="plays">Most watched</button>
+                <button class="scope-pill" data-value="shuffle">Shuffled</button>
+            </div>
+            <div class="filter-group" data-filter="sort" data-tabs="watchlist">
+                <span class="filter-label">Sort</span>
+                <button class="scope-pill active" data-value="recent">Recently added</button>
+                <button class="scope-pill" data-value="name">A–Z</button>
+                <button class="scope-pill" data-value="newest">Newest</button>
+                <button class="scope-pill" data-value="shuffle">Shuffled</button>
+            </div>
         </div>
     </div>
 
     {% if watching %}
-    <section id="now-watching">
+    <section id="now-watching" hidden>
         <h2 class="shelf-heading">Now watching</h2>
         <div class="collection game-grid movie-grid">
             {% for w in watching %}
             <a class="game-card movie-card" href="{{ w.url }}" target="_blank" rel="noopener">
                 <div class="poster-box">{% if w.poster %}<img src="{{ w.poster }}" alt="" loading="lazy">{% else %}<span>{{ w.name }}</span>{% endif %}</div>
                 <h2>{{ w.name }}</h2>
-                <p>{% if w.season %}Season {{ w.season }}{% else %}Caught up{% endif %}{% if not w.on_shelf %} · streaming{% endif %}</p>
+                <p>{% if w.season %}Season {{ w.season }}{% else %}Caught up{% endif %}</p>
+                <div class="game-chips"><span class="game-chip{% if not w.owned %} streamed{% endif %}">{% if w.owned %}On the shelf{% else %}Streamed{% endif %}</span></div>
             </a>
             {% endfor %}
         </div>
-        <h2 class="shelf-heading">On the shelf</h2>
+        <h2 class="shelf-heading">Everything we’ve watched</h2>
     </section>
     {% endif %}
 
@@ -81,11 +110,21 @@
     </p>
 
     <script>
-        var TITLES = {{ titles | tojson }};
-        var state = { kind: '', format: '', seen: '', sort: 'name', q: '' };
-        var anySeen = TITLES.some(function (t) { return t.seen; });
-        document.getElementById('seen-filter').hidden = !anySeen;
-        TITLES.forEach(function (t) { t.shuffle = Math.random(); });
+        var DATA = {
+            shelf: {{ titles | tojson }},
+            watched: {{ watched | tojson }},
+            watchlist: {{ wanted | tojson }}
+        };
+        var DEFAULTS = {
+            shelf: { kind: '', format: '', seen: '', sort: 'name' },
+            watched: { kind: '', where: '', sort: 'recent' },
+            watchlist: { kind: '', where: '', sort: 'recent' }
+        };
+        var tab = 'shelf';
+        var states = {};
+        Object.keys(DEFAULTS).forEach(function (k) { states[k] = Object.assign({}, DEFAULTS[k]); });
+        var q = '';
+        Object.keys(DATA).forEach(function (k) { DATA[k].forEach(function (t) { t.shuffle = Math.random(); }); });
 
         function esc(s) {
             return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -94,51 +133,90 @@
         }
 
         function matches(t) {
-            if (state.q) {
+            var st = states[tab];
+            if (q) {
                 var hay = (t.name + ' ' + (t.people || '') + ' ' + (t.collection || '')).toLowerCase();
-                if (hay.indexOf(state.q) === -1) return false;
+                if (hay.indexOf(q) === -1) return false;
             }
-            if (state.kind && t.kind !== state.kind) return false;
-            if (state.format && t.formats.indexOf(state.format) === -1) return false;
-            if (state.seen === 'yes' && t.seen !== 'watched') return false;
-            if (state.seen === 'no' && t.seen === 'watched') return false;
+            if (st.kind && t.kind !== st.kind) return false;
+            if (st.format && t.formats.indexOf(st.format) === -1) return false;
+            if (st.seen === 'yes' && t.seen !== 'watched') return false;
+            if (st.seen === 'no' && t.seen === 'watched') return false;
+            if (st.where === 'owned' && !t.owned) return false;
+            if (st.where === 'streamed' && t.owned) return false;
             return true;
         }
 
         var SORTS = {
             // Franchises together, in the order set in the admin tool (release order unless changed)
-            name: function (a, b) { return a.sort.localeCompare(b.sort) || a.rank - b.rank || (a.year || 0) - (b.year || 0); },
+            name: function (a, b) { return a.sort.localeCompare(b.sort) || (a.rank || 0) - (b.rank || 0) || (a.year || 0) - (b.year || 0); },
             newest: function (a, b) { return (b.year || 0) - (a.year || 0) || a.sort.localeCompare(b.sort); },
             oldest: function (a, b) { return (a.year || 9999) - (b.year || 9999) || a.sort.localeCompare(b.sort); },
             added: function (a, b) { return (b.added || '').localeCompare(a.added || ''); },
+            recent: function (a, b) { return a.recent - b.recent; },
+            plays: function (a, b) { return b.plays - a.plays || a.recent - b.recent; },
             shuffle: function (a, b) { return a.shuffle - b.shuffle; }
         };
 
+        function chips(t) {
+            if (tab !== 'shelf' && !t.owned) return '<span class="game-chip streamed">' + (tab === 'watchlist' ? 'Not on the shelf' : 'Streamed') + '</span>';
+            return t.formats.map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
+        }
+
         function card(t) {
-            var chips = t.formats.map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
-            var meta = [t.years, t.kind === 'tv' ? (t.seasons || 'TV') : null].filter(Boolean).map(esc).join(' · ');
+            var meta;
+            if (tab === 'shelf') meta = [t.years, t.kind === 'tv' ? (t.seasons || 'TV') : null];
+            else if (tab === 'watched') meta = [t.years, t.watching ? 'Watching now' : null, t.progress];
+            else meta = [t.years, t.kind === 'tv' ? 'TV' : null];
+            meta = meta.filter(Boolean).map(esc).join(' · ');
+            var badge = tab === 'shelf'
+                ? (t.seen === 'watched' ? '<span class="seen-badge" title="Watched">✓</span>' : t.seen === 'watching' ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '')
+                : (tab === 'watched' && t.watching ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '');
             return '<a class="game-card movie-card" id="title-' + t.id + '" href="' + esc(t.url) + '" target="_blank" rel="noopener">' +
-                '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') +
-                (t.seen === 'watched' ? '<span class="seen-badge" title="Watched">✓</span>' : t.seen === 'watching' ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '') + '</div>' +
+                '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') + badge + '</div>' +
                 '<h2>' + esc(t.name) + '</h2>' +
                 (meta ? '<p>' + meta + '</p>' : '') +
-                '<div class="game-chips">' + chips + '</div></a>';
+                '<div class="game-chips">' + chips(t) + '</div></a>';
+        }
+
+        function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+        function count(list, n) {
+            var movies = list.filter(function (t) { return t.kind === 'movie'; }).length;
+            var shows = list.length - movies;
+            var all = [movies ? plural(movies, 'movie', 'movies') : '', shows ? plural(shows, 'show', 'shows') : ''].filter(Boolean).join(' · ');
+            if (tab === 'watched') all += ' watched';
+            if (tab === 'watchlist') all += ' to watch';
+            return n === list.length ? all : n + ' of ' + list.length;
         }
 
         var shown = [];
-        function count(n) {
-            var movies = TITLES.filter(function (t) { return t.kind === 'movie'; }).length;
-            var shows = TITLES.length - movies;
-            var all = [movies ? movies + (movies === 1 ? ' movie' : ' movies') : '', shows ? shows + (shows === 1 ? ' show' : ' shows') : ''].filter(Boolean).join(' · ');
-            return n === TITLES.length ? all : n + ' of ' + TITLES.length;
-        }
         function render() {
-            shown = TITLES.filter(matches).sort(SORTS[state.sort]);
+            var list = DATA[tab], st = states[tab];
+            shown = list.filter(matches).sort(SORTS[st.sort]);
             document.getElementById('titles').innerHTML = shown.map(card).join('');
             document.getElementById('no-games').hidden = shown.length > 0;
+            document.getElementById('title-count').textContent = list.length ? count(list, shown.length) : 'Nothing here yet';
             var nw = document.getElementById('now-watching');
-            if (nw) nw.hidden = !!(state.q || state.kind === 'movie' || state.format || state.seen);
-            document.getElementById('title-count').textContent = TITLES.length ? count(shown.length) : 'Nothing here yet';
+            if (nw) nw.hidden = !(tab === 'watched' && !q && !st.kind && !st.where && st.sort === 'recent');
+        }
+
+        // Each tab keeps its own filters; the bar shows the ones that tab has
+        function showTab(name) {
+            tab = DATA[name] && (name === 'shelf' || DATA[name].length) ? name : 'shelf';
+            document.querySelectorAll('#room-tabs a').forEach(function (a) { a.classList.toggle('active', a.dataset.tab === tab); });
+            document.querySelectorAll('.filter-group').forEach(function (g) {
+                var on = g.dataset.tabs.split(' ').indexOf(tab) !== -1;
+                if (g.id === 'seen-filter') on = on && DATA.shelf.some(function (t) { return t.seen; });
+                g.hidden = !on;
+                if (!on) return;
+                var value = states[tab][g.dataset.filter];
+                g.querySelectorAll('.scope-pill').forEach(function (p) {
+                    p.classList.toggle('active', p.dataset.value === value);
+                    if (!p.dataset.labelDefault) p.dataset.labelDefault = p.textContent;
+                    p.textContent = (tab === 'watchlist' && p.dataset.labelWatchlist) || p.dataset.labelDefault;
+                });
+            });
+            render();
         }
 
         document.querySelectorAll('.filter-group').forEach(function (group) {
@@ -147,13 +225,22 @@
                 if (!pill) return;
                 group.querySelectorAll('.scope-pill').forEach(function (p) { p.classList.remove('active'); });
                 pill.classList.add('active');
-                state[group.dataset.filter] = pill.dataset.value;
+                states[tab][group.dataset.filter] = pill.dataset.value;
                 render();
             });
         });
 
+        document.querySelectorAll('#room-tabs a').forEach(function (a) {
+            a.addEventListener('click', function (e) {
+                e.preventDefault();
+                history.replaceState(null, '', a.dataset.tab === 'shelf' ? location.pathname : '#' + a.dataset.tab);
+                showTab(a.dataset.tab);
+            });
+        });
+        window.addEventListener('hashchange', function () { showTab(location.hash.slice(1) || 'shelf'); });
+
         document.getElementById('search-bar').addEventListener('input', function () {
-            state.q = this.value.trim().toLowerCase();
+            q = this.value.trim().toLowerCase();
             render();
         });
 
@@ -167,7 +254,7 @@
             el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
 
-        render();
+        showTab(location.hash.slice(1) || 'shelf');
     </script>
 </body>
 </html>

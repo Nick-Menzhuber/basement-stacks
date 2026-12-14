@@ -1137,3 +1137,26 @@ def watching_title():
     except movie_lookup.MovieError as e:
         return _watch_error(e, 502)
     return jsonify(watchlog.brief(title))
+
+@admin_bp.route('/watching/catch-up')
+@login_required
+def watching_catch_up_page():
+    return render_template('admin/catch_up.html')
+
+@admin_bp.route('/api/watching/catch-up')
+@login_required
+def watching_catch_up_list():
+    who = _who()
+    return jsonify({'viewers': watchlog.viewers(), 'viewer': who,
+                    'titles': watchlog.catch_up_candidates(who)})
+
+@admin_bp.route('/api/watching/catch-up', methods=['POST'])
+@login_required
+def watching_catch_up_save():
+    data = request.get_json(silent=True) or {}
+    ids = [i for i in (data.get('ids') or []) if str(i).isdigit()][:25]
+    try:
+        done = watchlog.catch_up(_who(), ids)
+    except movie_lookup.MovieError as e:
+        return _watch_error(e, 502)
+    return jsonify({'marked': done})

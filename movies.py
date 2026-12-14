@@ -25,8 +25,9 @@ UPCITEMDB = 'https://api.upcitemdb.com/prod/trial/lookup'
 TIMEOUT = 12
 REGION = 'US'
 
-FORMATS = ['4K Ultra HD', 'Blu-ray', 'DVD', 'VHS', 'Other']
-FORMAT_SHORT = {'4K Ultra HD': '4K', 'Blu-ray': 'Blu-ray', 'DVD': 'DVD', 'VHS': 'VHS', 'Other': 'Other'}
+FORMATS = ['4K Ultra HD', 'Blu-ray', 'DVD', 'VHS', 'Digital', 'Other']
+FORMAT_SHORT = {'4K Ultra HD': '4K', 'Blu-ray': 'Blu-ray', 'DVD': 'DVD', 'VHS': 'VHS', 'Digital': 'Digital',
+                'Other': 'Other'}
 
 
 class MovieError(ValueError):
@@ -431,6 +432,8 @@ def save_item(data, item=None):
         title = get_or_create_title(kind, c.get('tmdb_id'))
         titles.append((title, parse_seasons(c.get('seasons')) if kind == 'tv' else None))
 
+    if fmt == 'Digital':
+        upc = None      # a purchase in an app, not a box
     if item is None:
         item = VideoItem(date_added=_now())
         db.session.add(item)
