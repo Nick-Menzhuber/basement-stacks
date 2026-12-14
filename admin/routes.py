@@ -1067,22 +1067,44 @@ def watching_watchlist_remove(id):
     db.session.commit()
     return jsonify({'watchlist': watchlog.watchlist(who)})
 
-@admin_bp.route('/api/trakt/device', methods=['POST'])
-@login_required
-def trakt_device():
-    try:
-        return jsonify(trakt.start_device())
-    except trakt.TraktError as e:
-        return _watch_error(e, 502)
+def _trakt_redirect_uri():
+    """Where Trakt sends you back. Railway serves https in front of plain http,
+    so the scheme is set by hand off localhost. TRAKT_REDIRECT_URI overrides."""
+    if os.environ.get('TRAKT_REDIRECT_URI'):
+        return os.environ['TRAKT_REDIRECT_URI']
+    url = url_for('admin.trakt_callback', _external=True)
+    host = request.host.split(':')[0]
+    if url.startswith('http://') and host not in ('localhost', '127.0.0.1'):
+        url = 'https://' + url[len('http://'):]
+    return url
 
-@admin_bp.route('/api/trakt/poll', methods=['POST'])
+@admin_bp.route('/trakt/connect')
 @login_required
-def trakt_poll():
-    data = request.get_json(silent=True) or {}
+def trakt_connect():
     try:
-        return jsonify({'status': trakt.poll_device(_who(), data.get('device_code'))})
+        url, pending = trakt.start_sign_in(_who(), _trakt_redirect_uri())
     except trakt.TraktError as e:
-        return _watch_error(e, 502)
+        return redirect(url_for('admin.watching_admin', trakt_error=str(e)))
+    session['trakt_pending'] = pending
+    return redirect(url)
+
+@admin_bp.route('/trakt/callback')
+@login_required
+def trakt_callback():
+    pending = session.pop('trakt_pending', None)
+    if request.args.get('error'):
+        return redirect(url_for('admin.watching_admin', viewer=(pending or {}).get('who'),
+                                trakt_error='Trakt sign-in was cancelled.'))
+    try:
+        who = trakt.finish_sign_in(pending, request.args.get('code'), request.args.get('state'))
+    except trakt.TraktError as e:
+        return redirect(url_for('admin.watching_admin', viewer=(pending or {}).get('who'), trakt_error=str(e)))
+    return redirect(url_for('admin.watching_admin', viewer=who, trakt='connected'))
+
+@admin_bp.route('/api/trakt/redirect-uri')
+@login_required
+def trakt_redirect_uri():
+    return jsonify({'redirect_uri': _trakt_redirect_uri()})
 
 @admin_bp.route('/api/trakt/disconnect', methods=['POST'])
 @login_required

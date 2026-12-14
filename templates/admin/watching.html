@@ -88,17 +88,15 @@
     <h3>Trakt</h3>
     <div id="trakt-setup" hidden>
         <p class="hint" style="margin-top: 0;">To bring in a Trakt history: make an app at trakt.tv/oauth/applications
-            (redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>), then put its Client ID and secret in
-            Railway as <code>TRAKT_CLIENT_ID</code> and <code>TRAKT_CLIENT_SECRET</code>.</p>
+            with this as its redirect URI, then put its Client ID in Railway as <code>TRAKT_CLIENT_ID</code>.
+            No secret needed.</p>
+        <p class="redirect"><code class="redirect-uri"></code></p>
     </div>
     <div id="trakt-connect" hidden>
-        <p class="hint" style="margin-top: 0;">Connect <span class="who"></span>'s Trakt account to bring in their history and watchlist.</p>
-        <button type="button" id="trakt-start">Connect Trakt</button>
-        <div id="trakt-code" hidden>
-            <p>Go to <a id="trakt-url" target="_blank" rel="noopener"></a> and enter</p>
-            <p class="code" id="trakt-user-code"></p>
-            <p class="hint">Waiting for Trakt…</p>
-        </div>
+        <p class="hint" style="margin-top: 0;">Connect <span class="who"></span>'s Trakt account to bring in their history and watchlist.
+            Trakt asks you to approve, then sends you back here.</p>
+        <a class="button" id="trakt-start" href="/admin/trakt/connect">Connect Trakt</a>
+        <p class="hint">The Trakt app's redirect URI has to be exactly <code class="redirect-uri"></code></p>
     </div>
     <div id="trakt-ready" hidden>
         <p class="hint" style="margin-top: 0;" id="trakt-synced"></p>
@@ -184,7 +182,8 @@
     .episodes li.unaired label { color: #666; cursor: default; }
 
     .code { font-size: 2rem; letter-spacing: 0.25em; font-family: monospace; margin: 0.3rem 0; color: #fff; }
-    #trakt-code a { color: #8fc49f; }
+    a.button { display: inline-block; padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border-radius: 4px; text-decoration: none; font-size: 0.95rem; }
+    .redirect code { user-select: all; background: #222; padding: 0.3rem 0.5rem; border-radius: 4px; display: inline-block; word-break: break-all; }
     .row-links { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
 
     @media (max-width: 600px) {
@@ -204,6 +203,12 @@
     var when = 'now';
     var historyOffset = 0;
     var openShow = null;     // id of the show in the panel
+    // Back from Trakt: whose it was, and how it went
+    var params = new URLSearchParams(location.search);
+    if (params.get('viewer')) who = params.get('viewer');
+    var traktNote = params.get('trakt_error') || (params.get('trakt') === 'connected' ? 'Connected to Trakt. Import away.' : null);
+    var traktNoteError = !!params.get('trakt_error');
+    if (params.toString()) history.replaceState(null, '', location.pathname);
 
     function $(id) { return document.getElementById(id); }
     function esc(s) {
@@ -276,6 +281,11 @@
         renderHistory(S.history, false);
         $('more').hidden = !S.more;
         renderTrakt();
+        if (traktNote) {
+            status($('trakt-status'), traktNote, traktNoteError);
+            $('trakt-panel').scrollIntoView({ block: 'center' });
+            traktNote = null;
+        }
     }
 
     function renderUpNext() {
@@ -557,31 +567,17 @@
         $('trakt-setup').hidden = t.configured;
         $('trakt-connect').hidden = !t.configured || t.connected;
         $('trakt-ready').hidden = !t.configured || !t.connected;
+        $('trakt-start').href = '/admin/trakt/connect' + q();
+        if (!t.connected) showRedirectUri();
         $('trakt-synced').textContent = t.synced ? 'Imported through ' + localDay(t.synced) + '. Importing again brings in anything newer.'
             : 'Connected. Bring in the history (this can take a few minutes the first time) and the watchlist.';
     }
 
-    var polling = null;
-    $('trakt-start').addEventListener('click', function () {
-        var b = this;
-        b.disabled = true;
-        api('POST', '/admin/api/trakt/device', { viewer: who }).then(function (d) {
-            $('trakt-code').hidden = false;
-            $('trakt-url').href = d.url; $('trakt-url').textContent = d.url.replace(/^https?:\/\//, '');
-            $('trakt-user-code').textContent = d.user_code;
-            var wait = d.interval * 1000, deadline = Date.now() + d.expires_in * 1000;
-            function poll() {
-                if (Date.now() > deadline) { status($('trakt-status'), 'The code ran out. Try again?', true); b.disabled = false; $('trakt-code').hidden = true; return; }
-                api('POST', '/admin/api/trakt/poll', { device_code: d.device_code, viewer: who }).then(function (r) {
-                    if (r.status === 'connected') { $('trakt-code').hidden = true; b.disabled = false; status($('trakt-status'), 'Connected.'); refresh(); return; }
-                    if (r.status === 'denied' || r.status === 'expired') { $('trakt-code').hidden = true; b.disabled = false; status($('trakt-status'), r.status === 'denied' ? 'Trakt said no.' : 'The code ran out. Try again?', true); return; }
-                    if (r.status === 'slow_down') wait += 1000;
-                    polling = setTimeout(poll, wait);
-                }).catch(function (e) { status($('trakt-status'), e.message, true); b.disabled = false; });
-            }
-            polling = setTimeout(poll, wait);
-        }).catch(function (e) { status($('trakt-status'), e.message, true); b.disabled = false; });
-    });
+    var redirectUri = null;
+    function showRedirectUri() {
+        if (redirectUri) { document.querySelectorAll('.redirect-uri').forEach(function (el) { el.textContent = redirectUri; }); return; }
+        api('GET', '/admin/api/trakt/redirect-uri').then(function (d) { redirectUri = d.redirect_uri; showRedirectUri(); });
+    }
 
     function importHistory(full) {
         var buttons = $('trakt-ready').querySelectorAll('button');

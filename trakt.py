@@ -1,19 +1,24 @@
 """Bring a Trakt history and watchlist into the watch log.
 
-Trakt's device sign-in: the admin page shows a short code, you enter it at
-trakt.tv/activate, and the page picks up the token. Each person on the viewers
-list can connect their own Trakt. The app's Client ID and secret come from
-TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET on the server; tokens are kept in the
-database.
+Signing in is Trakt's PKCE flow: "Connect Trakt" sends you to Trakt, you
+approve, and Trakt sends you back to /admin/trakt/callback with a code that's
+traded for a token. Apps made since October 2026 get only a Client ID, no
+secret, and PKCE is how they sign in. If TRAKT_CLIENT_SECRET is set (older
+apps) it's sent too. Each person on the viewers list can connect their own
+Trakt; tokens are kept in the database.
 
 Importing runs a page at a time from the browser, so no single request runs
 long. Every Trakt history entry has its own id, so importing again (or a page
 that ran out of time) never logs anything twice.
 """
+import base64
+import hashlib
 import json
 import os
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 import requests
 
@@ -22,6 +27,7 @@ import movies
 import watchlog
 
 API = 'https://api.trakt.tv'
+AUTH = 'https://auth.trakt.tv'      # every sign-in route lives here now
 TIMEOUT = 15
 PAGE_SIZE = 40
 # Stop a page early and let the browser ask again, well inside the server's timeout
@@ -36,15 +42,23 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _client():
-    cid, secret = os.environ.get('TRAKT_CLIENT_ID'), os.environ.get('TRAKT_CLIENT_SECRET')
-    if not cid or not secret:
-        raise TraktError('TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET need to be set on the server')
-    return cid, secret
+def _client_id():
+    cid = os.environ.get('TRAKT_CLIENT_ID')
+    if not cid:
+        raise TraktError('TRAKT_CLIENT_ID needs to be set on the server')
+    return cid
+
+
+def _with_secret(body):
+    """Older Trakt apps have a secret; newer ones don't, and PKCE does without."""
+    secret = os.environ.get('TRAKT_CLIENT_SECRET')
+    if secret:
+        body['client_secret'] = secret
+    return body
 
 
 def configured():
-    return bool(os.environ.get('TRAKT_CLIENT_ID') and os.environ.get('TRAKT_CLIENT_SECRET'))
+    return bool(os.environ.get('TRAKT_CLIENT_ID'))
 
 
 def _key(who):
@@ -80,23 +94,44 @@ def status(who):
 
 def _post(path, body):
     try:
-        return requests.post(f'{API}{path}', json=body, timeout=TIMEOUT,
+        return requests.post(f'{AUTH}{path}', json=body, timeout=TIMEOUT,
                              headers={'Content-Type': 'application/json'})
     except requests.RequestException:
         raise TraktError("Couldn't reach Trakt. Try again in a moment?")
 
 
-# ---- Signing in ----
+# ---- Signing in (PKCE) ----
 
-def start_device():
-    cid, _ = _client()
-    r = _post('/oauth/device/code', {'client_id': cid})
+def start_sign_in(who, redirect_uri):
+    """Where to send the browser, and what to remember until it comes back
+    (kept in the signed session cookie, never sent anywhere else)."""
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    state = secrets.token_urlsafe(24)
+    url = f'{AUTH}/oauth/authorize?' + urlencode({
+        'response_type': 'code', 'client_id': _client_id(), 'redirect_uri': redirect_uri,
+        'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
+    return url, {'state': state, 'verifier': verifier, 'who': who, 'redirect_uri': redirect_uri}
+
+
+def finish_sign_in(pending, code, state):
+    """Trade the code Trakt sent back for a token. Returns whose it is."""
+    if not pending or not state or not secrets.compare_digest(str(state), str(pending.get('state', ''))):
+        raise TraktError("That sign-in didn't start here, or it's from an old tab. Try Connect again.")
+    if not code:
+        raise TraktError('Trakt sent no code back. Try again?')
+    r = _post('/oauth/token', _with_secret({
+        'code': code, 'client_id': _client_id(), 'redirect_uri': pending['redirect_uri'],
+        'grant_type': 'authorization_code', 'code_verifier': pending['verifier']}))
     if not r.ok:
-        raise TraktError(f'Trakt said no ({r.status_code}). Is the Client ID right?')
-    d = r.json()
-    return {'device_code': d['device_code'], 'user_code': d['user_code'],
-            'url': d.get('verification_url') or 'https://trakt.tv/activate',
-            'interval': d.get('interval') or 5, 'expires_in': d.get('expires_in') or 600}
+        raise TraktError(f'Trakt turned down the sign-in ({r.status_code}). Is the redirect URI on the app exactly right?')
+    record = _token_record(r.json())
+    record['redirect_uri'] = pending['redirect_uri']
+    old = _auth(pending['who']) or {}
+    if old.get('synced'):
+        record['synced'] = old['synced']     # reconnecting doesn't mean re-importing
+    _save_auth(pending['who'], record)
+    return pending['who']
 
 
 def _token_record(d):
@@ -104,26 +139,14 @@ def _token_record(d):
             'expires_at': int(d.get('created_at') or time.time()) + int(d.get('expires_in') or 0)}
 
 
-def poll_device(who, device_code):
-    """'pending', 'slow_down', 'connected', 'denied' or 'expired'."""
-    cid, secret = _client()
-    r = _post('/oauth/device/token', {'code': device_code, 'client_id': cid, 'client_secret': secret})
-    if r.status_code == 200:
-        _save_auth(who, _token_record(r.json()))
-        return 'connected'
-    return {400: 'pending', 429: 'slow_down', 418: 'denied', 410: 'expired',
-            404: 'expired', 409: 'expired'}.get(r.status_code, 'pending')
-
-
 def disconnect(who):
     _save_auth(who, None)
 
 
 def _refresh(who, auth):
-    cid, secret = _client()
-    r = _post('/oauth/token', {'refresh_token': auth.get('refresh_token'), 'client_id': cid,
-                               'client_secret': secret, 'grant_type': 'refresh_token',
-                               'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob'})
+    r = _post('/oauth/token', _with_secret({
+        'refresh_token': auth.get('refresh_token'), 'client_id': _client_id(),
+        'grant_type': 'refresh_token', 'redirect_uri': auth.get('redirect_uri') or 'urn:ietf:wg:oauth:2.0:oob'}))
     if not r.ok:
         _save_auth(who, None)
         raise TraktError('Trakt sign-in ran out. Connect again?')
@@ -136,7 +159,7 @@ def _get(who, path, **params):
     auth = _auth(who)
     if not auth:
         raise TraktError('Connect Trakt first')
-    cid, _ = _client()
+    cid = _client_id()
     if auth.get('expires_at') and auth['expires_at'] < time.time() + 60 and auth.get('refresh_token'):
         auth = _refresh(who, auth)
     for attempt in range(2):
