@@ -26,7 +26,7 @@ except ImportError:
 
 import sqlalchemy as sa
 
-from models import db, Book, Reading
+from models import db, Book, Reading, BookZone
 
 OL = 'https://openlibrary.org'
 COVERS = 'https://covers.openlibrary.org'
@@ -161,6 +161,7 @@ def _blank(isbn=None):
         'ol_work_id': None, 'ol_edition_id': None, 'google_id': None,
         'first_published': None, 'description': None, 'subjects': [],
         'cover_url': None, 'source': None,
+        'series': None, 'series_number': None, 'height': None,
     }
 
 
@@ -179,6 +180,8 @@ def _from_open_library(isbn):
     book['ol_edition_id'] = _key_id(edition.get('key'))
     book['isbn10'] = (edition.get('isbn_10') or [book['isbn10']])[0]
     book['description'] = _text(edition.get('description'))
+    book['series'], book['series_number'] = parse_series(edition.get('series'))
+    book['height'] = parse_height(edition.get('physical_dimensions'))
     covers = [c for c in edition.get('covers') or [] if c and c > 0]
 
     work = None
@@ -208,6 +211,43 @@ def _from_open_library(isbn):
     if covers:
         book['cover_url'] = f'{COVERS}/b/id/{covers[0]}-L.jpg'
     return book
+
+
+SERIES_NUMBER = re.compile(r'^(.*?)[\s,;:\-–(]*(?:\b(?:part|book|bk\.?|vol\.?|volume|no\.?|number)\s*|#\s*)?'
+                           r'(\d+(?:\.\d+)?)\s*\)?\s*\.?$', re.I)
+
+
+def parse_series(values):
+    """Open Library's series field -> (name, number): 'Discworld (4)',
+    'Discworld, part 10', 'Discworld #4', 'Discworld ; 4' all give
+    ('Discworld', '4')."""
+    if isinstance(values, str):
+        values = [values]
+    for value in values or []:
+        value = re.sub(r'\s+', ' ', str(value)).strip().strip(';,.').strip()
+        if not value:
+            continue
+        m = SERIES_NUMBER.match(value)
+        if m and m.group(1).strip():
+            return m.group(1).strip(' ,;:-–(')[:200], m.group(2)
+        return value[:200], None
+    return None, None
+
+
+def parse_height(text):
+    """'6.7 x 4.1 x 0.9 inches' -> 6.7; '24 x 16 x 3 centimeters' -> 9.4.
+    The longer of the first two numbers is the height."""
+    if not text:
+        return None
+    nums = [float(n) for n in re.findall(r'\d+(?:\.\d+)?', str(text))]
+    if len(nums) < 2:
+        return None
+    h = max(nums[0], nums[1])
+    if re.search(r'\b(cm|centimet)', str(text), re.I):
+        h = h / 2.54
+    elif re.search(r'\bmm\b|millimet', str(text), re.I):
+        h = h / 25.4
+    return round(h, 1) if 3 <= h <= 30 else None
 
 
 def _google_params(q):
@@ -373,8 +413,9 @@ TEXT_FIELDS = {   # field -> max length
     'title': 500, 'subtitle': 500, 'authors': 500, 'publisher': 300, 'format': 50,
     'isbn13': 13, 'isbn10': 10, 'ol_work_id': 20, 'ol_edition_id': 20, 'google_id': 30,
     'condition': 30, 'location': 200, 'acquired': 300,
+    'series': 200, 'series_number': 20,
 }
-LONG_FIELDS = ('description', 'notes')
+LONG_FIELDS = ('description', 'notes', 'restricted_note')
 INT_FIELDS = ('publish_year', 'first_published', 'pages')
 
 
@@ -432,6 +473,15 @@ def _clean(data):
 NEW_BOOK_COLUMNS = {   # added after the books table went live
     'owned': 'BOOLEAN NOT NULL DEFAULT TRUE',
     'want_to_read': 'BOOLEAN NOT NULL DEFAULT FALSE',
+    # The shelving plan
+    'zone_id': 'INTEGER',
+    'series': 'VARCHAR(200)',
+    'series_number': 'VARCHAR(20)',
+    'height': 'FLOAT',
+    'read_before': 'BOOLEAN NOT NULL DEFAULT FALSE',
+    'restricted': 'BOOLEAN NOT NULL DEFAULT FALSE',
+    'restricted_note': 'TEXT',
+    'hall_of_fame': 'BOOLEAN NOT NULL DEFAULT FALSE',
 }
 
 
@@ -491,8 +541,13 @@ def _readings(rows):
 
 
 def reading_status(book):
-    """'reading', 'read', 'dnf', 'want' or None, from the latest reading."""
+    """'reading', 'read', 'dnf', 'want' or None, from the latest reading.
+    read_before is a read from before the log: it counts, with no date."""
     readings = book.readings
+    if readings:
+        latest = readings[-1]
+        if book.read_before and latest.abandoned and not any(r.finished and not r.abandoned for r in readings):
+            return 'read'
     if readings:
         latest = readings[-1]
         if latest.abandoned:
@@ -500,6 +555,8 @@ def reading_status(book):
         if latest.finished:
             return 'read'
         return 'reading'
+    if book.read_before:
+        return 'read'
     return 'want' if book.want_to_read else None
 
 
@@ -527,12 +584,26 @@ def save_book(data, book=None, cover_upload=None):
         book.owned = bool(data['owned'])
     if 'want_to_read' in data:
         book.want_to_read = bool(data['want_to_read'])
+    for flag in ('read_before', 'restricted', 'hall_of_fame'):
+        if flag in data:
+            setattr(book, flag, bool(data[flag]))
+    if 'zone_id' in data:
+        zid = data['zone_id']
+        book.zone_id = int(zid) if str(zid or '').isdigit() and db.session.get(BookZone, int(zid)) else None
+    if 'height' in data:
+        try:
+            book.height = round(float(data['height']), 1) if str(data['height'] or '').strip() else None
+        except (TypeError, ValueError):
+            raise BookError('Height should be a number (inches)')
     if 'readings' in data:
         book.readings = _readings(data['readings'])   # the form sends them all
     if book.owned is None:
         book.owned = True
     if book.want_to_read is None:
         book.want_to_read = False
+    for flag in ('read_before', 'restricted', 'hall_of_fame'):
+        if getattr(book, flag) is None:
+            setattr(book, flag, False)
 
     cover_failed = False
     if cover_upload is not None:
@@ -570,7 +641,11 @@ def book_dict(book):
         'hidden': book.hidden, 'owned': book.owned, 'want_to_read': book.want_to_read,
         'readings': [reading_dict(r) for r in book.readings],
         'status': reading_status(book),
-        'times_read': sum(1 for r in book.readings if r.finished and not r.abandoned),
+        'times_read': sum(1 for r in book.readings if r.finished and not r.abandoned) + (1 if book.read_before else 0),
+        'read_before': book.read_before, 'restricted': book.restricted,
+        'restricted_note': book.restricted_note, 'hall_of_fame': book.hall_of_fame,
+        'zone_id': book.zone_id, 'series': book.series, 'series_number': book.series_number,
+        'height': book.height,
         'last_finished': max((r.finished.isoformat() for r in book.readings if r.finished and not r.abandoned), default=None),
         'rating': next((r.rating for r in reversed(book.readings) if r.rating), None),
         'thumb_url': f'/admin/books/{book.id}/thumb.jpg?v={book.cover_version or 0}' if book.has_cover else None,
@@ -587,3 +662,165 @@ def copies_of(isbn13=None, ol_work_id=None):
     if not clauses:
         return []
     return Book.query.filter(db.or_(*clauses)).order_by(Book.id).all()
+
+
+
+# ---- Zones: which piece of furniture a book lives on ----
+
+SUGGEST = {'mass_market': 'Mass-market paperbacks (short)', 'oversize': 'Oversize (tall)'}
+MASS_MARKET_MAX = 7.3     # inches tall
+OVERSIZE_MIN = 11.0
+
+
+def zones():
+    return BookZone.query.order_by(BookZone.position, BookZone.id).all()
+
+
+def zone_dict(z, counts=None):
+    return {'id': z.id, 'name': z.name, 'place': z.place, 'capacity': z.capacity,
+            'suggest': z.suggest, 'count': (counts or {}).get(z.id, 0)}
+
+
+def zone_counts():
+    """Books in each zone: ours, not borrowed or digital."""
+    rows = (db.session.query(Book.zone_id, db.func.count(Book.id))
+            .filter(Book.owned == True, Book.zone_id.isnot(None),
+                    db.or_(Book.format.is_(None), Book.format.notin_(DIGITAL_FORMATS)))
+            .group_by(Book.zone_id).all())
+    return dict(rows)
+
+
+def zones_state():
+    counts = zone_counts()
+    unzoned = (Book.query.filter(Book.owned == True, Book.zone_id.is_(None),
+                                 db.or_(Book.format.is_(None), Book.format.notin_(DIGITAL_FORMATS))).count())
+    return {'zones': [zone_dict(z, counts) for z in zones()], 'unzoned': unzoned,
+            'suggest': SUGGEST}
+
+
+def save_zones(rows):
+    """The zones page sends the whole list, in order: [{id?, name, place,
+    capacity, suggest}]. Zones left out are deleted; their books go to no zone."""
+    keep = []
+    existing = {z.id: z for z in BookZone.query.all()}
+    for i, row in enumerate(rows or []):
+        name = str(row.get('name') or '').strip()[:100]
+        if not name:
+            continue
+        z = existing.get(int(row['id'])) if str(row.get('id') or '').isdigit() else None
+        if z is None:
+            z = BookZone()
+            db.session.add(z)
+        z.name = name
+        z.place = str(row.get('place') or '').strip()[:200] or None
+        cap = str(row.get('capacity') or '').strip()
+        z.capacity = int(cap) if cap.isdigit() else None
+        z.suggest = row.get('suggest') if row.get('suggest') in SUGGEST else None
+        z.position = i
+        keep.append(z)
+    db.session.flush()
+    gone = [zid for zid in existing if zid not in {z.id for z in keep}]
+    if gone:
+        Book.query.filter(Book.zone_id.in_(gone)).update({'zone_id': None}, synchronize_session=False)
+        BookZone.query.filter(BookZone.id.in_(gone)).delete(synchronize_session=False)
+    # One zone per size rule
+    seen = set()
+    for z in keep:
+        if z.suggest in seen:
+            z.suggest = None
+        elif z.suggest:
+            seen.add(z.suggest)
+    db.session.commit()
+    return zones_state()
+
+
+def suggest_zone(authors=None, series=None, height=None, fmt=None, exclude_id=None):
+    """Where a new book probably goes, and why: with the same series or author
+    if we have them zoned; else by size. (None, None) when there's no telling."""
+    if fmt in DIGITAL_FORMATS:
+        return None, None
+    names = {z.id: z for z in zones()}
+
+    def most_common(query):
+        rows = (query.filter(Book.zone_id.isnot(None), Book.owned == True)
+                .with_entities(Book.zone_id, db.func.count(Book.id)).group_by(Book.zone_id)
+                .order_by(db.func.count(Book.id).desc()).all())
+        for zid, _ in rows:
+            if zid in names:
+                return zid
+        return None
+
+    base = Book.query
+    if exclude_id:
+        base = base.filter(Book.id != exclude_id)
+    if series:
+        zid = most_common(base.filter(db.func.lower(Book.series) == series.lower()))
+        if zid:
+            return zid, f'with the rest of {series}'
+    sort = author_sort(', '.join(authors) if isinstance(authors, list) else authors)
+    if sort:
+        zid = most_common(base.filter(Book.author_sort == sort))
+        if zid:
+            return zid, 'with their other books'
+    by_size = {z.suggest: z.id for z in names.values() if z.suggest}
+    if height and height >= OVERSIZE_MIN and 'oversize' in by_size:
+        return by_size['oversize'], f'{height}" tall'
+    if 'mass_market' in by_size and (fmt == 'Mass market paperback' or (height and height <= MASS_MARKET_MAX)):
+        return by_size['mass_market'], 'mass-market size' if fmt == 'Mass market paperback' else f'{height}" tall'
+    return None, None
+
+
+def mark_read_before(ids):
+    """The Already read page: read, no date."""
+    n = 0
+    for b in Book.query.filter(Book.id.in_([int(i) for i in ids if str(i).isdigit()])):
+        if not b.read_before:
+            b.read_before = True
+            b.want_to_read = False
+            n += 1
+    db.session.commit()
+    return n
+
+
+# ---- The public Library ----
+
+def _series_key(number):
+    try:
+        return float(number)
+    except (TypeError, ValueError):
+        return 9999.0
+
+
+def library_cards():
+    """Our books for the public page: (shelf, restricted). Shows the zone's
+    category, never its place, and none of the reading log's dates."""
+    zone_list = zones()
+    zone_pos = {z.id: i for i, z in enumerate(zone_list)}
+    zone_name = {z.id: z.name for z in zone_list}
+    rows = (Book.query.options(db.selectinload(Book.readings))
+            .filter(Book.owned == True, Book.hidden == False).all())
+    shelf, restricted = [], []
+    for b in rows:
+        digital = b.format in DIGITAL_FORMATS
+        category = b.format if digital else zone_name.get(b.zone_id)
+        status = reading_status(b)
+        card = {
+            'id': b.id, 'title': b.title, 'subtitle': b.subtitle, 'authors': b.authors,
+            'year': b.first_published or b.publish_year,
+            'series': b.series, 'series_number': b.series_number,
+            'category': category, 'hof': b.hall_of_fame, 'digital': digital,
+            'status': status if status in ('read', 'reading', 'want') else None,
+            'cover': f'/books/{b.id}/thumb.jpg?v={b.cover_version or 0}' if b.has_cover else None,
+            'added': b.date_added.isoformat() if b.date_added else None,
+            'url': f'https://openlibrary.org/works/{b.ol_work_id}' if b.ol_work_id else None,
+            # As shelved: zone order, then author, series and number, then title
+            'shelf': [zone_pos.get(b.zone_id, 999) if not digital else 1000,
+                      b.author_sort or '~', (b.series or '').lower(), _series_key(b.series_number),
+                      (b.title or '').lower()],
+            'author_sort': b.author_sort or '~',
+        }
+        (restricted if b.restricted else shelf).append(card)
+    categories = [z.name for z in zone_list if any(c['category'] == z.name for c in shelf)]
+    categories += [f for f in DIGITAL_FORMATS if any(c['category'] == f for c in shelf)]
+    restricted.sort(key=lambda c: c['shelf'])
+    return shelf, restricted, categories

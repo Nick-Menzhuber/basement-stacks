@@ -498,7 +498,8 @@ def list_books():
     rows = (Book.query.options(db.selectinload(Book.readings))
             .order_by(Book.author_sort.is_(None), Book.author_sort, Book.title).all())
     locations = sorted({b.location for b in rows if b.location}, key=str.lower)
-    return jsonify({'books': [book_lookup.book_dict(b) for b in rows], 'locations': locations})
+    return jsonify({'books': [book_lookup.book_dict(b) for b in rows], 'locations': locations,
+                    **book_lookup.zones_state()})
 
 def _with_copies(found):
     """Mark a lookup result with the copies we already have of it."""
@@ -523,6 +524,8 @@ def lookup_book():
         return jsonify({'error': "Neither Open Library nor Google Books knows that ISBN. "
                                  "Search by title, or fill it in by hand.", 'isbn13': isbn,
                         'copies': _with_copies({'isbn13': isbn})['copies']}), 404
+    found['zone_id'], found['zone_reason'] = book_lookup.suggest_zone(
+        found.get('authors'), found.get('series'), found.get('height'), found.get('format'))
     return jsonify(_with_copies(found))
 
 @admin_bp.route('/api/books/search')
@@ -1170,3 +1173,54 @@ def watching_stop(id):
     title = db.get_or_404(Title, id)
     watchlog.set_stopped(title, bool((request.get_json(silent=True) or {}).get('stopped', True)))
     return jsonify({'stopped': title.id in watchlog.stopped_shows()})
+
+
+# ---- Books: zones (the shelving plan) and catching up on what's been read ----
+
+@admin_bp.route('/books/zones')
+@login_required
+def book_zones_page():
+    return render_template('admin/book_zones.html')
+
+@admin_bp.route('/api/books/zones')
+@login_required
+def book_zones_list():
+    return jsonify(book_lookup.zones_state())
+
+@admin_bp.route('/api/books/zones', methods=['PUT'])
+@login_required
+def book_zones_save():
+    return jsonify(book_lookup.save_zones((request.get_json(silent=True) or {}).get('zones')))
+
+@admin_bp.route('/api/books/suggest-zone')
+@login_required
+def book_suggest_zone():
+    a = request.args
+    try:
+        height = float(a.get('height')) if a.get('height') else None
+    except ValueError:
+        height = None
+    zid, why = book_lookup.suggest_zone(a.get('authors'), a.get('series'), height, a.get('format'),
+                                        exclude_id=a.get('id', type=int))
+    return jsonify({'zone_id': zid, 'reason': why})
+
+@admin_bp.route('/books/already-read')
+@login_required
+def books_already_read_page():
+    return render_template('admin/books_read.html')
+
+@admin_bp.route('/api/books/already-read')
+@login_required
+def books_already_read_list():
+    rows = (Book.query.options(db.selectinload(Book.readings))
+            .filter(Book.owned == True).order_by(Book.author_sort, Book.title).all())
+    todo = [b for b in rows if book_lookup.reading_status(b) not in ('read', 'reading')]
+    return jsonify({'books': [{'id': b.id, 'title': b.title, 'authors': b.authors,
+                               'year': b.first_published or b.publish_year,
+                               'thumb': f'/admin/books/{b.id}/thumb.jpg?v={b.cover_version or 0}' if b.has_cover else None}
+                              for b in todo]})
+
+@admin_bp.route('/api/books/already-read', methods=['POST'])
+@login_required
+def books_already_read_save():
+    return jsonify({'marked': book_lookup.mark_read_before((request.get_json(silent=True) or {}).get('ids') or [])})

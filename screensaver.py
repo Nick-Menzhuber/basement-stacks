@@ -184,6 +184,8 @@ def _showable(kind, item):
         return not (artist and (artist.hidden or ('artist', artist.id) in _excluded_pairs()))
     if kind in ('title', 'videogame'):
         return bool(item.copies)
+    if kind == 'book' and item.restricted:
+        return False        # the Restricted Section stays behind its door
     return True
 
 
@@ -246,7 +248,7 @@ def reading_now():
     """Books with a reading under way, newest start first."""
     import books
     off = excluded_ids('book')
-    query = Book.query.filter(Book.hidden == False, Book.readings.any())
+    query = Book.query.filter(Book.hidden == False, Book.restricted == False, Book.readings.any())
     if off:
         query = query.filter(Book.id.notin_(off))
     found = [b for b in query.options(db.selectinload(Book.readings)).all()

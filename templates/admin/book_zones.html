@@ -1,0 +1,171 @@
+{% extends "admin/base.html" %}
+
+{% block content %}
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Book zones <span id="count" class="count"></span>
+    <a href="/admin/books" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">← Books</a></h2>
+
+<p class="hint" style="margin-top: 0;">A zone is a piece of furniture that holds one kind of book. Its <b>category</b> shows on the
+    public Library (Fiction); its <b>place</b> is just for us (Main floor Kallax). Within a zone books go by author, then
+    series. Drag to set the order the Library shelves them in. Capacity is optional: roughly how many books fit, so you
+    can see what's overflowing.</p>
+
+<section class="panel">
+    <ul id="zones"></ul>
+    <p id="empty" class="hint" hidden>No zones yet. Add them one at a time, or paste the plan below.</p>
+    <div class="actions">
+        <button type="button" class="secondary" id="add">Add a zone</button>
+        <button type="button" id="save" disabled>Save</button>
+        <span id="status" role="status"></span>
+    </div>
+</section>
+
+<details class="panel" id="paste-box">
+    <summary>Paste a list</summary>
+    <p class="hint">One zone per line: <code>Category | Place | Capacity</code>. Place and capacity are optional. They're added after the zones above.</p>
+    <textarea id="paste" rows="7" placeholder="Fiction | Main floor Kallax | 130&#10;Graphic novels | Basement Kallax, front&#10;Restricted Section | Basement Kallax, back"></textarea>
+    <button type="button" class="secondary" id="paste-add">Add these</button>
+</details>
+
+<p class="hint" id="unzoned"></p>
+
+<style>
+    [hidden] { display: none !important; }
+    .count { font-size: 0.9rem; color: #777; font-weight: normal; }
+    .hint { color: #888; font-size: 0.85rem; line-height: 1.45; }
+    .hint b { color: #bbb; font-weight: normal; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.2rem; }
+    summary { cursor: pointer; color: #ccc; }
+    input, select, textarea { padding: 0.45rem; background: #222; border: 1px solid #444; color: #eee; border-radius: 4px; font-size: 0.95rem; font-family: inherit; width: 100%; }
+    button { padding: 0.55rem 1rem; background: #4a7c59; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.95rem; }
+    button.secondary { background: #444; color: #eee; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .actions { display: flex; gap: 0.6rem; align-items: center; margin-top: 0.8rem; flex-wrap: wrap; }
+    #status { color: #bbb; font-size: 0.9rem; }
+    #status.error { color: #e08a7a; }
+    #zones { list-style: none; margin: 0; padding: 0; }
+    .zone { display: grid; grid-template-columns: 1.2rem 1fr 1.3fr 5rem 11.5rem 5.5rem 1.6rem; gap: 0.5rem; align-items: center; padding: 0.45rem 0; border-top: 1px solid #262626; }
+    .zone:first-child { border-top: none; }
+    .grip { color: #666; cursor: grab; user-select: none; text-align: center; }
+    .fill { font-size: 0.8rem; color: #aaa; text-align: right; white-space: nowrap; }
+    .fill.over { color: #e08a7a; }
+    .fill .bar { display: block; height: 4px; background: #333; border-radius: 2px; margin-top: 3px; overflow: hidden; }
+    .fill .bar span { display: block; height: 100%; background: #4a7c59; }
+    .fill.over .bar span { background: #b5523b; }
+    .x { background: none; color: #777; padding: 0.2rem; font-size: 1.1rem; }
+    .x:hover { color: #e08a7a; }
+    .head { font-size: 0.72rem; color: #777; border-top: none; padding-bottom: 0; }
+    .sortable-ghost { opacity: 0.4; }
+    #paste { margin: 0.5rem 0; }
+    @media (max-width: 700px) {
+        .zone { grid-template-columns: 1.2rem 1fr 1fr 1.6rem; }
+        .zone .cap, .zone .sug { grid-column: 2 / span 1; }
+        .zone .fill { grid-column: 3 / span 1; }
+        .head { display: none; }
+    }
+</style>
+
+<script src="/static/vendor/sortable-1.15.7.min.js"></script>
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var state = null, dirty = false;
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+    }
+    function api(method, body) {
+        var opts = { method: method, headers: {} };
+        if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+        return fetch('/admin/api/books/zones', opts).then(function (r) {
+            return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Something went wrong'); return d; });
+        });
+    }
+    function status(t, err) { $('status').textContent = t || ''; $('status').className = err ? 'error' : ''; }
+    function touch() { dirty = true; $('save').disabled = false; status(''); }
+
+    function row(z) {
+        z = z || {};
+        var sug = '<option value="">—</option>' + Object.keys(state.suggest).map(function (k) {
+            return '<option value="' + k + '"' + (z.suggest === k ? ' selected' : '') + '>' + esc(state.suggest[k]) + '</option>';
+        }).join('');
+        var over = z.capacity && z.count > z.capacity;
+        var pct = z.capacity ? Math.min(100, Math.round(100 * (z.count || 0) / z.capacity)) : 0;
+        var fill = z.id ? (z.count || 0) + (z.capacity ? ' / ' + z.capacity : '') + (z.count === 1 ? ' book' : ' books') +
+            (z.capacity ? '<span class="bar"><span style="width:' + pct + '%"></span></span>' : '') : 'new';
+        return '<li class="zone" data-id="' + (z.id || '') + '">' +
+            '<span class="grip" title="Drag to reorder">⋮⋮</span>' +
+            '<input data-k="name" placeholder="Category (public)" value="' + esc(z.name) + '" maxlength="100">' +
+            '<input data-k="place" placeholder="Place (just for us)" value="' + esc(z.place) + '" maxlength="200">' +
+            '<input class="cap" data-k="capacity" inputmode="numeric" placeholder="Holds" value="' + esc(z.capacity || '') + '">' +
+            '<select class="sug" data-k="suggest" title="New books this size get this zone suggested">' + sug + '</select>' +
+            '<span class="fill' + (over ? ' over' : '') + '">' + fill + '</span>' +
+            '<button type="button" class="x" title="Remove this zone" aria-label="Remove">×</button></li>';
+    }
+
+    function render() {
+        $('zones').innerHTML = (state.zones.length ? '<li class="zone head"><span></span><span>Category (public)</span><span>Place (just for us)</span><span>Holds</span><span>Suggest for size</span><span style="text-align:right">On it</span><span></span></li>' : '') +
+            state.zones.map(row).join('');
+        $('empty').hidden = state.zones.length > 0;
+        var total = state.zones.reduce(function (n, z) { return n + (z.count || 0); }, 0);
+        $('count').textContent = state.zones.length ? state.zones.length + ' zones · ' + total + ' books shelved' : '';
+        $('unzoned').textContent = state.unzoned ? state.unzoned + (state.unzoned === 1 ? ' book of ours isn’t' : ' books of ours aren’t') + ' in a zone yet. Filter Books by “No zone yet” to find them.' : '';
+    }
+
+    function collect() {
+        return Array.prototype.filter.call($('zones').querySelectorAll('.zone'), function (li) { return !li.classList.contains('head'); })
+            .map(function (li) {
+                var z = { id: li.dataset.id || null };
+                li.querySelectorAll('[data-k]').forEach(function (el) { z[el.dataset.k] = el.value; });
+                return z;
+            });
+    }
+
+    $('zones').addEventListener('input', touch);
+    $('zones').addEventListener('change', touch);
+    $('zones').addEventListener('click', function (e) {
+        if (!e.target.classList.contains('x')) return;
+        var li = e.target.closest('.zone');
+        var z = state.zones.filter(function (x) { return String(x.id) === li.dataset.id; })[0];
+        if (z && z.count && !confirm('Remove “' + z.name + '”? Its ' + z.count + ' books will need a new zone.')) return;
+        li.remove(); touch();
+    });
+    $('add').addEventListener('click', function () {
+        $('zones').insertAdjacentHTML('beforeend', row());
+        if (!$('zones').querySelector('.head')) $('zones').insertAdjacentHTML('afterbegin', '<li class="zone head"><span></span><span>Category (public)</span><span>Place (just for us)</span><span>Holds</span><span>Suggest for size</span><span style="text-align:right">On it</span><span></span></li>');
+        $('empty').hidden = true;
+        $('zones').lastElementChild.querySelector('input').focus();
+        touch();
+    });
+    $('paste-add').addEventListener('click', function () {
+        var lines = $('paste').value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+        if (!lines.length) return;
+        lines.forEach(function (l) {
+            var p = l.split('|').map(function (x) { return x.trim(); });
+            var cap = parseInt((p[2] || '').replace(/[^\d]/g, ''), 10);
+            $('zones').insertAdjacentHTML('beforeend', row({ name: p[0], place: p[1] || '', capacity: cap || null }));
+        });
+        if (!$('zones').querySelector('.head')) $('zones').insertAdjacentHTML('afterbegin', '<li class="zone head"><span></span><span>Category (public)</span><span>Place (just for us)</span><span>Holds</span><span>Suggest for size</span><span style="text-align:right">On it</span><span></span></li>');
+        $('empty').hidden = true;
+        $('paste').value = '';
+        $('paste-box').open = false;
+        touch();
+        status(lines.length + ' added below. Save when they look right.');
+    });
+    $('save').addEventListener('click', function () {
+        var zones = collect();
+        if (zones.some(function (z) { return !z.name.trim(); }) && !confirm('Zones with no category are left out. Save anyway?')) return;
+        $('save').disabled = true;
+        api('PUT', { zones: zones }).then(function (d) {
+            state = d; dirty = false; render(); status('Saved.');
+        }).catch(function (e) { status(e.message, true); $('save').disabled = false; });
+    });
+    window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+    new Sortable($('zones'), { handle: '.grip', animation: 150, filter: '.head', onEnd: touch,
+        onMove: function (evt) { return !evt.related.classList.contains('head'); } });
+
+    api('GET').then(function (d) { state = d; render(); });
+})();
+</script>
+{% endblock %}

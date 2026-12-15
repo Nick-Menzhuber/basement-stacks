@@ -590,6 +590,25 @@ def book_cover(id):
     response.headers['Cache-Control'] = 'public, max-age=86400'
     return response
 
+@app.route('/books/<int:id>/thumb.jpg')
+def book_thumb(id):
+    """A book's small cover, for the Library page. Hidden books stay private."""
+    from models import Book
+    book = Book.query.filter_by(id=id, hidden=False).first_or_404()
+    if not book.cover_thumb:
+        return '', 404
+    response = Response(book.cover_thumb, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'public, max-age=604800'
+    return response
+
+@app.route('/library')
+def library():
+    """The Library: our books by category, as shelved. Where each one lives in
+    the house stays in the admin tool."""
+    import books
+    shelf, restricted, categories = books.library_cards()
+    return render_template('library.html', books=shelf, restricted=restricted, categories=categories)
+
 @app.route('/display/photo/<int:id>')
 def display_photo_preview(id):
     """Static preview of a screensaver photo in the TV layout."""

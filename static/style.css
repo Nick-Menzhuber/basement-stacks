@@ -1180,3 +1180,21 @@ body { position: relative; }
 @media (max-width: 640px) {
     #room-tabs { padding: 0 4px; gap: 18px; }
 }
+
+/* =====================
+   THE LIBRARY (/library): covers, categories, and the Restricted Section
+   ===================== */
+.book-card .by { color: #cccccc; margin-bottom: 2px; }
+.game-chip.hof { color: #e8c76a; border-color: #5a4c1f; }
+#restricted-section { margin: 40px 20px 10px; border-top: 1px solid #333333; padding-top: 18px; }
+#restricted-section summary { cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+#restricted-section summary::-webkit-details-marker { display: none; }
+#restricted-section .rs-title { font-size: 0.8rem; letter-spacing: 0.12em; text-transform: uppercase; color: #a58fb5; }
+#restricted-section .rs-title::before { content: '▸ '; }
+#restricted-section[open] .rs-title::before { content: '▾ '; }
+#restricted-section .rs-note { font-size: 0.8rem; color: #777777; }
+#restricted-section .book-grid { margin-top: 18px; padding: 0; }
+#restricted-section .poster-box img { filter: grayscale(0.6); }
+@media (max-width: 640px) {
+    #restricted-section { margin: 32px 4px 10px; }
+}

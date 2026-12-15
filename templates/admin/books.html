@@ -1,7 +1,10 @@
 {% extends "admin/base.html" %}
 
 {% block content %}
-<h2 style="margin-top: 0;">Books <span id="book-count" class="count"></span></h2>
+<h2 style="margin-top: 0; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;">Books <span id="book-count" class="count"></span>
+    <a href="/admin/books/zones" style="margin-left: auto; font-size: 0.85rem; font-weight: normal; color: #aaa;">Zones →</a>
+    <a href="/admin/books/already-read" style="font-size: 0.85rem; font-weight: normal; color: #aaa;">Already read →</a>
+    <a href="/library" style="font-size: 0.85rem; font-weight: normal; color: #aaa;">The Library →</a></h2>
 
 <section id="finder" class="panel">
     <form id="isbn-form" class="row" autocomplete="off">
@@ -58,6 +61,8 @@
                     </select>
                 </label>
                 <label>ISBN <input name="isbn13" inputmode="numeric"></label>
+                <label>Series <input name="series" placeholder="e.g. Discworld"></label>
+                <label>Number in series <input name="series_number" inputmode="decimal" placeholder="e.g. 4"></label>
 
                 <h3 class="wide">Copy</h3>
                 <div class="wide seg" role="radiogroup" aria-label="Whose copy">
@@ -70,12 +75,26 @@
                         {% for c in conditions %}<option>{{ c }}</option>{% endfor %}
                     </select>
                 </label>
-                <label><span id="location-label">Where it lives</span> <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
+                <label id="zone-field">Zone
+                    <select id="zone"><option value="">Not shelved yet</option></select>
+                    <span class="hint" id="zone-hint"></span>
+                </label>
+                <label id="location-field"><span id="location-label">Where it lives</span> <input name="location" list="locations" placeholder="e.g. Living room, top shelf"></label>
+                <label id="height-field">Height (inches) <input name="height" inputmode="decimal" placeholder="for oversize / mass-market"></label>
+                <div class="wide shelf-flags">
+                    <label class="check"><input type="checkbox" id="hall-of-fame"> Hall of Fame</label>
+                    <label class="check"><input type="checkbox" id="restricted"> Restricted Section</label>
+                </div>
+                <label class="wide" id="restricted-note-field" hidden>Why it's restricted (just for us) <input name="restricted_note" placeholder="Optional"></label>
                 <label class="wide" id="acquired-field">Acquired <input name="acquired" placeholder="When and where, e.g. 2019, Powell's"></label>
                 <label class="wide">Notes <textarea name="notes" rows="2"></textarea></label>
 
                 <h3 class="wide">Reading</h3>
-                <label class="wide check"><input type="checkbox" id="want-to-read"> Want to read</label>
+                <div class="wide shelf-flags">
+                    <label class="check"><input type="checkbox" id="read-before"> Read it</label>
+                    <label class="check"><input type="checkbox" id="want-to-read"> Want to read</label>
+                </div>
+                <p class="wide hint" id="read-before-hint" style="margin-top:-0.3rem">Read it is for a read with no date (before the log). For dates, add a reading.</p>
                 <div class="wide" id="readings"></div>
                 <div class="wide reading-buttons">
                     <button type="button" class="secondary small" id="start-today">Started today</button>
@@ -112,7 +131,11 @@
         <button type="button" class="chip" data-f="reading">Reading</button>
         <button type="button" class="chip" data-f="want">Want to read</button>
         <button type="button" class="chip" data-f="read">Read</button>
+        <button type="button" class="chip" data-f="unread">Not read</button>
         <button type="button" class="chip" data-f="borrowed">Borrowed</button>
+        <button type="button" class="chip" data-f="hof">Hall of Fame</button>
+        <button type="button" class="chip" data-f="restricted">Restricted</button>
+        <select id="zone-filter" aria-label="Zone"><option value="">Any zone</option></select>
     </div>
     <ul id="book-list"></ul>
     <p id="empty" class="hint" hidden>No books yet. Look one up above.</p>
@@ -120,6 +143,13 @@
 
 <style>
     [hidden] { display: none !important; }
+    .shelf-flags { display: flex; gap: 1.4rem; flex-wrap: wrap; }
+    .shelf-flags label.check { display: flex; flex-direction: row; align-items: center; gap: 0.45rem; font-size: 0.95rem; color: #ccc; cursor: pointer; }
+    .shelf-flags input { width: 18px; height: 18px; margin: 0; accent-color: #4a7c59; }
+    #zone-hint { font-size: 0.75rem; color: #8fc49f; margin-top: 0.2rem; }
+    #zone-filter { width: auto; padding: 0.3rem 0.5rem; font-size: 0.85rem; }
+    .status.restricted { color: #c9a0dc; }
+    .status.hof { color: #e8c76a; }
     .count { font-size: 0.9rem; color: #777; font-weight: normal; }
     .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
     .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
@@ -278,6 +308,8 @@
     function loadShelf() {
         return api('/admin/api/books').then(function (body) {
             shelf = body.books;
+            ZONES = body.zones;
+            fillZones();
             $('locations').innerHTML = body.locations.map(function (l) {
                 return '<option value="' + esc(l) + '">';
             }).join('');
@@ -286,6 +318,18 @@
     }
 
     var filter = 'all';
+    var ZONES = [];
+    function zoneById(id) { return ZONES.filter(function (z) { return z.id === id; })[0]; }
+    function fillZones() {
+        var opts = ZONES.map(function (z) {
+            return '<option value="' + z.id + '">' + esc(z.name + (z.place ? ' · ' + z.place : '')) + '</option>';
+        }).join('');
+        var keep = $('zone').value, keepF = $('zone-filter').value;
+        $('zone').innerHTML = '<option value="">Not shelved yet</option>' + opts;
+        $('zone-filter').innerHTML = '<option value="">Any zone</option><option value="none">No zone yet</option>' + opts;
+        $('zone').value = keep; $('zone-filter').value = keepF;
+    }
+    $('zone-filter').addEventListener('change', renderShelf);
     var STARS = ['', '★', '★★', '★★★', '★★★★', '★★★★★'];
 
     function statusHTML(b) {
@@ -296,6 +340,8 @@
         else if (b.status === 'dnf') parts.push('<span class="status dnf">Didn’t finish</span>');
         else if (b.status === 'want') parts.push('<span class="status">Want to read</span>');
         if (!b.owned) parts.push('<span class="status borrowed">Borrowed</span>');
+        if (b.hall_of_fame) parts.push('<span class="status hof">Hall of Fame</span>');
+        if (b.restricted) parts.push('<span class="status restricted">Restricted</span>');
         return parts.length ? '<span class="statusline">' + parts.join(' <span class="status dnf">·</span> ') + '</span>' : '';
     }
 
@@ -303,7 +349,13 @@
         var q = $('shelf-filter').value.trim().toLowerCase();
         var rows = shelf.filter(function (b) {
             if (q && (b.title + ' ' + (b.authors || '')).toLowerCase().indexOf(q) === -1) return false;
+            var zf = $('zone-filter').value;
+            if (zf === 'none' && (b.zone_id || !b.owned || DIGITAL.indexOf(b.format) !== -1)) return false;
+            if (zf && zf !== 'none' && b.zone_id !== +zf) return false;
             if (filter === 'borrowed') return !b.owned;
+            if (filter === 'unread') return b.owned && b.status !== 'read' && b.status !== 'reading';
+            if (filter === 'hof') return b.hall_of_fame;
+            if (filter === 'restricted') return b.restricted;
             return filter === 'all' || b.status === filter;
         });
         if (filter === 'read') {   // most recently finished first
@@ -319,7 +371,10 @@
         $('empty').hidden = shelf.length > 0;
         $('book-list').innerHTML = rows.map(function (b) {
             var digital = DIGITAL.indexOf(b.format) !== -1 ? b.format : null;
-            var meta = [b.authors, b.publish_year || b.first_published, digital, b.location].filter(Boolean).join(' · ');
+            var z = zoneById(b.zone_id);
+            var series = b.series ? b.series + (b.series_number ? ' #' + b.series_number : '') : null;
+            var where = z ? z.name + (z.place ? ' (' + z.place + ')' : '') : b.location;
+            var meta = [b.authors, series, b.publish_year || b.first_published, digital, where].filter(Boolean).join(' · ');
             return '<li data-id="' + b.id + '">' + thumbHTML(b.thumb_url) +
                 '<span class="info"><span class="name">' + esc(b.title) + '</span>' +
                 '<span class="meta">' + esc(meta) + '</span>' + statusHTML(b) + '</span></li>';
@@ -361,6 +416,11 @@
         $('condition-field').hidden = digital || borrowed;
         if (digital || borrowed) form.elements.condition.value = '';
         $('acquired-field').hidden = borrowed;
+        var shelved = !digital && !borrowed;
+        $('zone-field').hidden = !shelved;
+        $('height-field').hidden = !shelved;
+        // Shelved books live in a zone; the free text is for the library or an app
+        $('location-field').hidden = shelved && !form.elements.location.value;
         $('location-label').textContent = borrowed ? 'Borrowed from' : digital ? 'Where it lives (app or store)' : 'Where it lives';
         form.elements.location.placeholder = borrowed ? 'e.g. the library, Libby' :
             digital ? 'e.g. Kindle, Libby, Libro.fm' : 'e.g. Living room, top shelf';
@@ -454,6 +514,13 @@
         });
         $(data.owned === false ? 'owned-no' : 'owned-yes').checked = true;
         $('want-to-read').checked = !!data.want_to_read;
+        $('read-before').checked = !!data.read_before;
+        $('restricted').checked = !!data.restricted;
+        $('hall-of-fame').checked = !!data.hall_of_fame;
+        $('restricted-note-field').hidden = !data.restricted;
+        $('zone').value = data.zone_id || '';
+        zoneTouched = !!id;
+        showZoneHint(id ? null : data.zone_reason, data.zone_id);
         renderReadings(data.readings);
         updateFormatFields();
         setCover(id ? data.thumb_url : data.cover_url);
@@ -480,6 +547,35 @@
         $('results').innerHTML = '';
         $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+
+    // A new book's zone is suggested (same series, same author, or by size)
+    // until it's picked by hand
+    var zoneTouched = false;
+    function showZoneHint(reason, zid) {
+        var z = zoneById(zid);
+        $('zone-hint').textContent = reason && z ? 'Suggested: ' + reason : '';
+    }
+    $('zone').addEventListener('change', function () { zoneTouched = true; $('zone-hint').textContent = ''; });
+    var suggestTimer = null;
+    function resuggest() {
+        if (zoneTouched || !current) return;
+        clearTimeout(suggestTimer);
+        suggestTimer = setTimeout(function () {
+            var p = new URLSearchParams({ authors: form.elements.authors.value, series: form.elements.series.value,
+                                          height: form.elements.height.value, format: form.elements.format.value });
+            if (current.id) p.set('id', current.id);
+            api('/admin/api/books/suggest-zone?' + p).then(function (r) {
+                if (zoneTouched) return;
+                $('zone').value = r.zone_id || '';
+                showZoneHint(r.reason, r.zone_id);
+            }).catch(function () {});
+        }, 400);
+    }
+    ['authors', 'series', 'height', 'format'].forEach(function (n) {
+        form.elements[n].addEventListener('change', resuggest);
+    });
+    $('restricted').addEventListener('change', function () { $('restricted-note-field').hidden = !this.checked; });
+    $('read-before').addEventListener('change', function () { if (this.checked) $('want-to-read').checked = false; });
 
     function closeEditor() {
         $('editor').hidden = true;
@@ -530,6 +626,11 @@
         });
         data.owned = $('owned-yes').checked;
         data.want_to_read = $('want-to-read').checked;
+        data.read_before = $('read-before').checked;
+        data.restricted = $('restricted').checked;
+        data.hall_of_fame = $('hall-of-fame').checked;
+        if (!$('restricted').checked) data.restricted_note = '';
+        data.zone_id = $('zone-field').hidden ? null : ($('zone').value || null);
         data.readings = collectReadings();
         ['ol_work_id', 'ol_edition_id', 'google_id', 'isbn10'].forEach(function (k) {
             if (current.data[k]) data[k] = current.data[k];

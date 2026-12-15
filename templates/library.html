@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="icon" href="{{ url_for('static', filename='vinyl-record.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='vinyl-record.png') }}">
+    <title>The Library – The Basement Stacks</title>
+</head>
+<body class="games-page movies-page library-page">
+    {% include "_menu.html" %}
+
+    <div id="header">
+        <h1>The Library</h1>
+        <p id="collection-count"><span id="book-count"></span></p>
+    </div>
+
+    <div id="controls">
+        <div id="search-row">
+            <div id="search-wrapper">
+                <input type="text" id="search-bar" placeholder="Search titles, authors and series..." autocomplete="off">
+                <span id="search-icon">🔍</span>
+            </div>
+            <button id="pick-one">Pick one for me</button>
+        </div>
+
+        <div class="game-filters">
+            {% if categories|length > 1 %}
+            <div class="filter-group" data-filter="category">
+                <span class="filter-label">Shelf</span>
+                <button class="scope-pill active" data-value="">Everything</button>
+                {% for c in categories %}<button class="scope-pill" data-value="{{ c }}">{{ c }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <div class="filter-group" data-filter="status" id="status-filter">
+                <span class="filter-label">Show</span>
+                <button class="scope-pill active" data-value="">All</button>
+                <button class="scope-pill" data-value="hof" data-needs="hof">Hall of Fame</button>
+                <button class="scope-pill" data-value="reading" data-needs="reading">Reading now</button>
+                <button class="scope-pill" data-value="want" data-needs="want">To read</button>
+                <button class="scope-pill" data-value="read" data-needs="read">Read</button>
+                <button class="scope-pill" data-value="unread" data-needs="read">Not yet</button>
+            </div>
+            <div class="filter-group" data-filter="sort">
+                <span class="filter-label">Sort</span>
+                <button class="scope-pill active" data-value="shelf">As shelved</button>
+                <button class="scope-pill" data-value="title">Title</button>
+                <button class="scope-pill" data-value="author">Author</button>
+                <button class="scope-pill" data-value="newest">Newest</button>
+                <button class="scope-pill" data-value="added">Recently added</button>
+                <button class="scope-pill" data-value="shuffle">Shuffled</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="collection game-grid movie-grid book-grid" id="books"></div>
+    <p id="no-games" hidden>Nothing matches. Loosen a filter?</p>
+
+    {% if restricted %}
+    <details id="restricted-section">
+        <summary><span class="rs-title">The Restricted Section</span>
+            <span class="rs-note">{{ restricted|length }} {{ 'book' if restricted|length == 1 else 'books' }} we kept, behind a door. Open on purpose.</span></summary>
+        <div class="collection game-grid movie-grid book-grid" id="restricted-books"></div>
+    </details>
+    {% endif %}
+
+    <p class="bgg-credit tmdb-credit">
+        <span>Book data from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>, with help from Google Books.</span>
+    </p>
+
+    <script>
+        var BOOKS = {{ books | tojson }};
+        var RESTRICTED = {{ restricted | tojson }};
+        var state = { category: '', status: '', sort: 'shelf', q: '' };
+        BOOKS.forEach(function (b) { b.shuffle = Math.random(); });
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+            });
+        }
+        function cmp(a, b) {
+            for (var i = 0; i < a.length; i++) {
+                if (a[i] < b[i]) return -1;
+                if (a[i] > b[i]) return 1;
+            }
+            return 0;
+        }
+        function bare(t) { return (t || '').toLowerCase().replace(/^(the|a|an)\s+/, ''); }
+        var SORTS = {
+            shelf: function (a, b) { return cmp(a.shelf, b.shelf); },
+            title: function (a, b) { return bare(a.title).localeCompare(bare(b.title)); },
+            author: function (a, b) { return a.author_sort.localeCompare(b.author_sort) || cmp(a.shelf.slice(2), b.shelf.slice(2)); },
+            newest: function (a, b) { return (b.year || 0) - (a.year || 0) || bare(a.title).localeCompare(bare(b.title)); },
+            added: function (a, b) { return (b.added || '').localeCompare(a.added || ''); },
+            shuffle: function (a, b) { return a.shuffle - b.shuffle; }
+        };
+
+        function matches(b) {
+            if (state.q) {
+                var hay = (b.title + ' ' + (b.subtitle || '') + ' ' + (b.authors || '') + ' ' + (b.series || '')).toLowerCase();
+                if (hay.indexOf(state.q) === -1) return false;
+            }
+            if (state.category && b.category !== state.category) return false;
+            if (state.status === 'hof') return b.hof;
+            if (state.status === 'unread') return b.status !== 'read';
+            if (state.status && b.status !== state.status) return false;
+            return true;
+        }
+
+        function card(b) {
+            var series = b.series ? b.series + (b.series_number ? ' #' + b.series_number : '') : null;
+            var meta = [series, b.year].filter(Boolean).map(esc).join(' · ');
+            var badge = b.status === 'reading' ? '<span class="seen-badge watching" title="Reading now">▶</span>'
+                : b.status === 'read' ? '<span class="seen-badge" title="Read">✓</span>' : '';
+            var chips = [b.hof ? '<span class="game-chip hof">Hall of Fame</span>' : '',
+                         b.category && !state.category ? '<span class="game-chip">' + esc(b.category) + '</span>' : ''].join('');
+            var tag = b.url ? 'a' : 'div';
+            return '<' + tag + ' class="game-card movie-card book-card" id="book-' + b.id + '"' + (b.url ? ' href="' + esc(b.url) + '" target="_blank" rel="noopener"' : '') + '>' +
+                '<div class="poster-box">' + (b.cover ? '<img src="' + esc(b.cover) + '" alt="" loading="lazy">' : '<span>' + esc(b.title) + '</span>') + badge + '</div>' +
+                '<h2>' + esc(b.title) + '</h2>' +
+                (b.authors ? '<p class="by">' + esc(b.authors) + '</p>' : '') +
+                (meta ? '<p>' + meta + '</p>' : '') +
+                (chips ? '<div class="game-chips">' + chips + '</div>' : '') + '</' + tag + '>';
+        }
+
+        var shown = [];
+        function render() {
+            shown = BOOKS.filter(matches).sort(SORTS[state.sort]);
+            document.getElementById('books').innerHTML = shown.map(card).join('');
+            document.getElementById('no-games').hidden = shown.length > 0;
+            var n = BOOKS.length;
+            document.getElementById('book-count').textContent = !n ? 'Nothing here yet'
+                : shown.length === n ? n + (n === 1 ? ' book' : ' books') : shown.length + ' of ' + n;
+        }
+
+        // Status pills only for what there is
+        document.querySelectorAll('#status-filter [data-needs]').forEach(function (p) {
+            var need = p.dataset.needs;
+            p.hidden = !BOOKS.some(function (b) { return need === 'hof' ? b.hof : b.status === need; });
+        });
+
+        document.querySelectorAll('.filter-group').forEach(function (group) {
+            group.addEventListener('click', function (e) {
+                var pill = e.target.closest('.scope-pill');
+                if (!pill) return;
+                group.querySelectorAll('.scope-pill').forEach(function (p) { p.classList.remove('active'); });
+                pill.classList.add('active');
+                state[group.dataset.filter] = pill.dataset.value;
+                render();
+            });
+        });
+        document.getElementById('search-bar').addEventListener('input', function () {
+            state.q = this.value.trim().toLowerCase();
+            render();
+        });
+        document.getElementById('pick-one').addEventListener('click', function () {
+            if (!shown.length) return;
+            var b = shown[Math.floor(Math.random() * shown.length)];
+            document.querySelectorAll('.game-card.picked').forEach(function (c) { c.classList.remove('picked'); });
+            var el = document.getElementById('book-' + b.id);
+            el.classList.add('picked');
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+
+        var rs = document.getElementById('restricted-books');
+        if (rs) {
+            var saved = state.category;
+            state.category = '';
+            rs.innerHTML = RESTRICTED.map(card).join('');
+            state.category = saved;
+        }
+        render();
+    </script>
+</body>
+</html>

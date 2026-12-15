@@ -256,6 +256,16 @@ class Book(db.Model):
     # Added after the table went live: books.ensure_columns adds them on startup.
     owned = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
     want_to_read = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    # Shelving plan: the zone it lives in (the sort rule places it inside), its
+    # series, height for oversize / mass-market, and the special shelves.
+    zone_id = db.Column(db.Integer, nullable=True, index=True)          # BookZone.id
+    series = db.Column(db.String(200), nullable=True)
+    series_number = db.Column(db.String(20), nullable=True)             # '4', '10.5'
+    height = db.Column(db.Float, nullable=True)                         # inches
+    read_before = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    restricted = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    restricted_note = db.Column(db.Text, nullable=True)
+    hall_of_fame = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
 
     cover = db.deferred(db.Column(db.LargeBinary, nullable=True))         # JPEG
     cover_thumb = db.deferred(db.Column(db.LargeBinary, nullable=True))   # JPEG, small
@@ -503,3 +513,18 @@ class TvSeason(db.Model):
     title = db.relationship('Title', backref=db.backref(
         'tv_seasons', lazy=True, passive_deletes=True, cascade='all, delete-orphan',
         order_by='TvSeason.season'))
+
+
+
+class BookZone(db.Model):
+    """A piece of furniture that holds one kind of book. `name` is the
+    category the public site shows (Fiction); `place` is where it is in the
+    house, for us only (Main floor Kallax). Kept in the database, not the code."""
+    __tablename__ = 'book_zones'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    place = db.Column(db.String(200), nullable=True)
+    capacity = db.Column(db.Integer, nullable=True)          # books it holds, roughly
+    suggest = db.Column(db.String(20), nullable=True)        # 'mass_market' or 'oversize': new books that size go here
+    position = db.Column(db.Integer, nullable=False, default=0)
