@@ -29,6 +29,25 @@ FORMATS = ['4K Ultra HD', 'Blu-ray', 'DVD', 'VHS', 'Digital', 'Other']
 FORMAT_SHORT = {'4K Ultra HD': '4K', 'Blu-ray': 'Blu-ray', 'DVD': 'DVD', 'VHS': 'VHS', 'Digital': 'Digital',
                 'Other': 'Other'}
 
+# Where a digital copy lives. Most are on Movies Anywhere, so that one shows as
+# plain "Digital"; the rest show the store's name in its place.
+STORES = ['Movies Anywhere', 'Apple TV', 'Prime Video', 'YouTube', 'Fandango at Home', 'Google TV',
+          'Plex', 'Other']
+DEFAULT_STORE = 'Movies Anywhere'
+STORE_SHORT = {'Movies Anywhere': 'Digital', 'Apple TV': 'Apple', 'Prime Video': 'Prime',
+               'YouTube': 'YouTube', 'Fandango at Home': 'Fandango', 'Google TV': 'Google',
+               'Plex': 'Plex', 'Other': 'Digital'}
+# Reading a store out of the old free-text "where it lives", for digital items
+STORE_PATTERNS = [
+    (r'movies\s*anywhere|\bma\b', 'Movies Anywhere'),
+    (r'apple|itunes', 'Apple TV'),
+    (r'prime|amazon', 'Prime Video'),
+    (r'youtube', 'YouTube'),
+    (r'fandango|vudu', 'Fandango at Home'),
+    (r'google', 'Google TV'),
+    (r'plex', 'Plex'),
+]
+
 
 class MovieError(ValueError):
     pass
@@ -420,9 +439,12 @@ def save_item(data, item=None):
         upc = normalize_upc(upc)
         if not upc:
             raise MovieError("That barcode doesn't check out")
-    fmt = data.get('format') or None
-    if fmt and fmt not in FORMATS:
-        fmt = 'Other'
+    fmts = clean_formats(data.get('formats') if 'formats' in data else data.get('format'))
+    store = None
+    if 'Digital' in fmts:
+        store = data.get('store') or DEFAULT_STORE
+        if store not in STORES:
+            store = 'Other'
 
     titles = []
     for c in contents:
@@ -432,13 +454,14 @@ def save_item(data, item=None):
         title = get_or_create_title(kind, c.get('tmdb_id'))
         titles.append((title, parse_seasons(c.get('seasons')) if kind == 'tv' else None))
 
-    if fmt == 'Digital':
+    if fmts == ['Digital']:
         upc = None      # a purchase in an app, not a box
     if item is None:
         item = VideoItem(date_added=_now())
         db.session.add(item)
     item.name = name or (titles[0][0].name if len(titles) == 1 else ' / '.join(t.name for t, _ in titles))[:300]
-    item.format = fmt
+    item.format = ','.join(fmts) or None
+    item.store = store
     item.upc = upc or None
     item.location = (data.get('location') or '').strip()[:200] or None
     item.notes = (data.get('notes') or '').strip() or None
@@ -464,9 +487,58 @@ def title_dict(title):
     }
 
 
+def clean_formats(value):
+    """['Digital', 'Blu-ray'] or 'Blu-ray,Digital' -> ['Blu-ray', 'Digital'], in shelf order."""
+    if isinstance(value, str):
+        value = value.split(',')
+    out = set()
+    for f in value or []:
+        f = (f or '').strip()
+        if f:
+            out.add(f if f in FORMATS else 'Other')
+    return sorted(out, key=_format_rank)
+
+
+def item_formats(item):
+    return clean_formats(item.format)
+
+
+def item_chips(item):
+    """What the shelf shows for an item: 'Blu-ray', and 'Digital' or the store's name."""
+    return [STORE_SHORT.get(item.store or DEFAULT_STORE, 'Digital') if f == 'Digital' else FORMAT_SHORT.get(f, f)
+            for f in item_formats(item)]
+
+
+def title_formats(title):
+    """(formats, chips) across every copy of a title: formats for the filters,
+    chips for the cards. A Movies Anywhere copy and an Apple copy show both."""
+    formats, chips = set(), []
+    for c in sorted(title.copies, key=lambda c: c.item.id):
+        formats.update(item_formats(c.item))
+        for chip in item_chips(c.item):
+            if chip not in chips:
+                chips.append(chip)
+    formats = sorted(formats, key=_format_rank)
+    order = {FORMAT_SHORT.get(f, f): i for i, f in enumerate(FORMATS)}
+    digital = order['Digital']
+    chips.sort(key=lambda c: order.get(c, digital))
+    return [FORMAT_SHORT.get(f, f) for f in formats], chips
+
+
+def format_label(item):
+    """'Blu-ray + Digital (Apple TV)' for admin lists."""
+    parts = []
+    for f in item_formats(item):
+        if f == 'Digital' and item.store and item.store != DEFAULT_STORE:
+            f = f'Digital ({item.store})'
+        parts.append(f)
+    return ' + '.join(parts) or None
+
+
 def item_dict(item):
     return {
-        'id': item.id, 'name': item.name, 'format': item.format, 'upc': item.upc,
+        'id': item.id, 'name': item.name, 'formats': item_formats(item), 'store': item.store,
+        'format': format_label(item), 'upc': item.upc,
         'location': item.location, 'notes': item.notes,
         'contents': [dict(title_dict(c.title), seasons=c.seasons,
                           seasons_text=seasons_text(c.seasons)) for c in item.contents],
@@ -524,7 +596,7 @@ def shelf_card(title, order=None):
     """A title as the shelf page and the TV show it: what we have it on, merged
     across every item it's in. Pass a ShelfOrder when building many cards."""
     sort_key, rank = (order or ShelfOrder()).key(title)
-    formats = sorted({c.item.format for c in title.copies if c.item.format}, key=_format_rank)
+    formats, chips = title_formats(title)
     seasons_all = any(not c.seasons for c in title.copies)
     seasons = set()
     for c in title.copies:
@@ -544,7 +616,8 @@ def shelf_card(title, order=None):
         'name': title.name, 'sort': sort_key, 'rank': rank,
         'year': title.year, 'years': str(years) if years else None,
         'poster': image(title.poster_path, 'w342'),
-        'formats': [FORMAT_SHORT.get(f, f) for f in formats],
+        'formats': formats,
+        'chips': chips,
         'seasons': owned,
         'runtime': title.runtime, 'certification': title.certification,
         'people': title.people, 'genres': title.genres,
@@ -579,7 +652,7 @@ def title_payload(title):
         'meta': ' · '.join(str(m) for m in meta if m),
         'cover_image_url': image(title.poster_path, 'w780'),
         'backdrop_image_url': image(title.backdrop_path, 'w1280'),
-        'chips': card['formats'],
+        'chips': card['chips'],
         'formats': [],
         'tracklist': [],
     }
@@ -676,3 +749,36 @@ def _drop_empty_groups():
         if not g.collections and not g.placements:
             db.session.delete(g)
     db.session.commit()
+
+
+# ---- Schema ----
+
+def ensure_columns():
+    """Items took one format; now a list ('Blu-ray,Digital'), and digital copies
+    name their store. Widen the column, add store, and read stores out of the
+    old free-text location of digital items. Safe to run on every start."""
+    import sqlalchemy as sa
+    inspector = sa.inspect(db.engine)
+    if not inspector.has_table('video_items'):
+        return
+    cols = {c['name']: c for c in inspector.get_columns('video_items')}
+    if db.engine.dialect.name == 'postgresql':
+        length = getattr(cols['format']['type'], 'length', None)
+        if length and length < 120:
+            with db.engine.begin() as conn:
+                conn.execute(sa.text('ALTER TABLE video_items ALTER COLUMN format TYPE VARCHAR(120)'))
+    if 'store' in cols:
+        return
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(sa.text('ALTER TABLE video_items ADD COLUMN store VARCHAR(40)'))
+    except Exception:
+        if 'store' not in {c['name'] for c in sa.inspect(db.engine).get_columns('video_items')}:
+            raise
+        return      # another worker added it, and backfills
+    with db.engine.begin() as conn:
+        rows = conn.execute(sa.text("SELECT id, location FROM video_items WHERE format = 'Digital'")).fetchall()
+        for item_id, location in rows:
+            store = next((s for pattern, s in STORE_PATTERNS if re.search(pattern, location or '', re.I)),
+                         DEFAULT_STORE)
+            conn.execute(sa.text('UPDATE video_items SET store = :s WHERE id = :i'), {'s': store, 'i': item_id})

@@ -29,6 +29,8 @@ with app.app_context():
     db.create_all()
     import books as _books
     _books.ensure_columns()
+    import movies as _movies
+    _movies.ensure_columns()
 
 from admin import admin_bp
 app.register_blueprint(admin_bp)

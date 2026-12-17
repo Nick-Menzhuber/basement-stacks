@@ -611,7 +611,7 @@ from models import Title, VideoItem
 @admin_bp.route('/movies')
 @login_required
 def movies_admin():
-    return render_template('admin/movies.html', formats=movie_lookup.FORMATS)
+    return render_template('admin/movies.html', formats=movie_lookup.FORMATS, stores=movie_lookup.STORES)
 
 def _movie_error(e, status=502):
     db.session.rollback()
@@ -676,7 +676,7 @@ def title_details(kind, tmdb_id):
         return _movie_error(e)
     copies = []
     if existing:
-        copies = [{'item_id': c.item.id, 'name': c.item.name, 'format': c.item.format,
+        copies = [{'item_id': c.item.id, 'name': c.item.name, 'format': movie_lookup.format_label(c.item),
                    'seasons_text': movie_lookup.seasons_text(c.seasons)} for c in existing.copies]
     return jsonify({'name': details['name'], 'year': details['year'],
                     'season_count': details['season_count'],

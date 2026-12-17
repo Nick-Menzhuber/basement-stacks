@@ -326,7 +326,8 @@ class VideoItem(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(300), nullable=False)           # as on the spine
-    format = db.Column(db.String(30), nullable=True)           # '4K Ultra HD', 'Blu-ray', 'DVD'...
+    format = db.Column(db.String(120), nullable=True)          # '4K Ultra HD,Blu-ray,Digital': one or more
+    store = db.Column(db.String(40), nullable=True)            # for Digital: 'Movies Anywhere', 'Apple TV'...
     upc = db.Column(db.String(14), nullable=True, index=True)
     location = db.Column(db.String(200), nullable=True)
     notes = db.Column(db.Text, nullable=True)

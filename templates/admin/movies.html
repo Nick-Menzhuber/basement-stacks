@@ -24,10 +24,14 @@
     <p id="product" class="hint" hidden></p>
     <div class="fields">
         <label class="wide">Name on the spine <input id="f-name" placeholder="Leave blank to use the title"></label>
-        <label>Format
-            <select id="f-format">
-                <option value=""></option>
-                {% for f in formats %}<option>{{ f }}</option>{% endfor %}
+        <div class="wide format-field"><span>Format <small>(tick every one in the case)</small></span>
+            <div id="f-formats" class="format-picks">
+                {% for f in formats %}<label class="format-pick"><input type="checkbox" value="{{ f }}"> {{ f }}</label>{% endfor %}
+            </div>
+        </div>
+        <label id="store-label" hidden>Digital copy is on
+            <select id="f-store">
+                {% for s in stores %}<option>{{ s }}</option>{% endfor %}
             </select>
         </label>
         <label id="upc-label">Barcode <input id="f-upc" inputmode="numeric"></label>
@@ -63,6 +67,11 @@
 <section>
     <div class="search-bar">
         <input type="text" id="filter" placeholder="Filter by name or title..." autocomplete="off">
+        <select id="format-filter" aria-label="Format">
+            <option value="">Any format</option>
+            {% for f in formats %}<option value="{{ f }}">{{ f }}</option>{% endfor %}
+            <option value="not-ma">Digital, not on Movies Anywhere</option>
+        </select>
     </div>
     <ul id="items"></ul>
     <p id="empty" class="hint" hidden>Nothing on the shelf yet. Scan a case or look up a title above.</p>
@@ -103,6 +112,15 @@
     .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 0.9rem; }
     .fields label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: #999; }
     .fields .wide { grid-column: 1 / -1; }
+    .format-field { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; color: #999; }
+    .format-field small { color: #777; }
+    .format-picks { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .format-pick { flex: none; white-space: nowrap; flex-direction: row !important; align-items: center; gap: 0.35rem !important; padding: 0.35rem 0.7rem;
+        border: 1px solid #3a3a3a; border-radius: 999px; color: #ccc !important; font-size: 0.85rem !important; cursor: pointer; }
+    .format-pick:has(input:checked) { background: #2f4a36; border-color: #4f7a5a; color: #fff !important; }
+    .format-pick input { margin: 0; width: auto; padding: 0; flex: none; }
+    .search-bar { display: flex; gap: 0.5rem; }
+    .search-bar #filter { flex: 1; }
     #editor h3 { margin: 1.2rem 0 0.4rem; font-size: 0.9rem; color: #ccc; border-top: 1px solid #333; padding-top: 0.9rem; }
 
     ul.list { list-style: none; padding: 0; margin: 0; }
@@ -202,7 +220,10 @@
         var n = Object.keys(titleCount).length;
         $('count').textContent = items.length ? n + (n === 1 ? ' title' : ' titles') + ' on ' + items.length + (items.length === 1 ? ' item' : ' items') : '';
         $('empty').hidden = items.length > 0;
+        var ff = $('format-filter').value;
         $('items').innerHTML = items.filter(function (i) {
+            if (ff === 'not-ma' && (i.formats.indexOf('Digital') === -1 || (i.store || 'Movies Anywhere') === 'Movies Anywhere')) return false;
+            if (ff && ff !== 'not-ma' && i.formats.indexOf(ff) === -1) return false;
             var text = (i.name + ' ' + i.contents.map(function (c) { return c.name; }).join(' ')).toLowerCase();
             return !q || text.indexOf(q) !== -1;
         }).map(function (i) {
@@ -216,6 +237,7 @@
     }
 
     $('filter').addEventListener('input', renderItems);
+    $('format-filter').addEventListener('change', renderItems);
     $('items').addEventListener('click', function (e) {
         var li = e.target.closest('.entry');
         if (li) openItem(+li.dataset.id);
@@ -225,7 +247,7 @@
         var item = items.filter(function (i) { return i.id === id; })[0];
         if (!item) return;
         openEditor({
-            id: item.id, name: item.name, format: item.format, upc: item.upc, location: item.location, notes: item.notes,
+            id: item.id, name: item.name, formats: item.formats, store: item.store, upc: item.upc, location: item.location, notes: item.notes,
             contents: item.contents.map(function (c) {
                 return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, name: c.name, year: c.year, poster: c.poster,
                          season_count: c.season_count, id: c.id, hidden: c.hidden,
@@ -241,7 +263,9 @@
         contents = data.contents || [];
         shownCollections = {};
         $('f-name').value = data.name || '';
-        $('f-format').value = data.format || '';
+        var picked = data.formats || (data.format ? [data.format] : []);
+        pickBoxes().forEach(function (b) { b.checked = picked.indexOf(b.value) !== -1; });
+        $('f-store').value = data.store || 'Movies Anywhere';
         $('f-upc').value = data.upc || '';
         $('f-location').value = data.location || '';
         $('f-notes').value = data.notes || '';
@@ -487,20 +511,24 @@
         }
     });
 
-    // Digital: no barcode; "where it lives" is the store or app
+    function pickBoxes() { return Array.prototype.slice.call($('f-formats').querySelectorAll('input')); }
+    function pickedFormats() { return pickBoxes().filter(function (b) { return b.checked; }).map(function (b) { return b.value; }); }
+    function onlyDigital() { var f = pickedFormats(); return f.length === 1 && f[0] === 'Digital'; }
+
+    // Digital: pick the store. Digital alone: no barcode, nowhere on a shelf
     function formatChanged() {
-        var digital = $('f-format').value === 'Digital';
-        $('upc-label').hidden = digital;
-        $('f-location').placeholder = digital ? 'e.g. Apple TV, Movies Anywhere' : 'e.g. TV cabinet';
+        $('store-label').hidden = pickedFormats().indexOf('Digital') === -1;
+        $('upc-label').hidden = onlyDigital();
+        $('f-location').placeholder = onlyDigital() ? 'Optional' : 'e.g. TV cabinet';
     }
-    $('f-format').addEventListener('change', formatChanged);
+    $('f-formats').addEventListener('change', formatChanged);
 
     // ---- Save / delete ----
 
     $('save-button').addEventListener('click', function () {
         var body = {
-            name: $('f-name').value, format: $('f-format').value,
-            upc: $('f-format').value === 'Digital' ? '' : $('f-upc').value,
+            name: $('f-name').value, formats: pickedFormats(), store: $('f-store').value,
+            upc: onlyDigital() ? '' : $('f-upc').value,
             location: $('f-location').value, notes: $('f-notes').value,
             contents: contents.map(function (c) { return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, seasons: c.seasons }; })
         };

@@ -175,7 +175,7 @@
 
         function chips(t) {
             if (tab !== 'shelf' && !t.owned) return '<span class="game-chip streamed">' + (tab === 'watchlist' ? 'Not on the shelf' : 'Streamed') + '</span>';
-            return t.formats.map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
+            return (t.chips || t.formats).map(function (f) { return '<span class="game-chip">' + esc(f) + '</span>'; }).join('');
         }
 
         function card(t) {

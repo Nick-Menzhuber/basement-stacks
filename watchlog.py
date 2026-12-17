@@ -398,12 +398,12 @@ def _years(title):
 
 
 def _public_card(title):
-    formats = sorted({c.item.format for c in title.copies if c.item.format}, key=movies._format_rank)
+    formats, chips = movies.title_formats(title)
     return {'id': title.id, 'kind': title.tmdb_type, 'name': title.name,
             'sort': title.sort_name or movies.sort_name(title.name),
             'year': title.year, 'years': _years(title),
             'poster': movies.image(title.poster_path, 'w342'),
-            'formats': [movies.FORMAT_SHORT.get(f, f) for f in formats],
+            'formats': formats, 'chips': chips,
             'owned': bool(title.copies),
             'url': f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}'}
 
