@@ -109,6 +109,10 @@ def search(query, kind=None):
     if m:
         year = int(m.group(1) or m.group(2))
         query = query[:m.start()].strip() or query
+    # "The Muppet Show Season 1 (DVD)": search for the show, not the box
+    read = read_product_title(query)
+    if read['query'] and read['query'].lower() != query.lower():
+        query = read['query']
     if kind == 'movie':
         params = {'query': query, 'include_adult': 'false'}
         if year:
@@ -315,11 +319,8 @@ def read_product_title(product):
     text = product or ''
     fmt = next((f for pattern, f in FORMAT_PATTERNS if re.search(pattern, text, re.I)), None)
     bundle = bool(BUNDLE_WORDS.search(text))
-    season = None
-    m = re.search(r'\b(?:season|series)\s+(\d{1,2}|' + '|'.join(WORD_NUMBERS) + r')\b|\bs(\d{1,2})\b', text, re.I)
-    if m:
-        word = (m.group(1) or m.group(2)).lower()
-        season = int(word) if word.isdigit() else WORD_NUMBERS[word]
+    seasons = read_seasons(text)
+    season = seasons[0] if seasons else None
     q = text
     # "4-Movie Collection" is a count, not part of the title
     q = re.sub(r'\b(\d+|two|three|four|five|six|seven|eight)\s*-?\s*(film|movie)s?\b(\s+(collection|set|pack))?',
@@ -332,11 +333,36 @@ def read_product_title(product):
     if m and (bundle or season) and re.search(r'\b(' + BUNDLE_TAIL + r')\b', m.group(2), re.I):
         q = m.group(1)
     q = re.sub(r'\b(the\s+)?complete\s+(series|seasons?.*|collection)\b.*$', ' ', q, flags=re.I)
-    q = re.sub(r'\b(season|series)\s+\w+.*$', ' ', q, flags=re.I)
+    q = re.sub(r'\b(seasons?|series)\s+' + _NUM + r'\b.*$', ' ', q, flags=re.I)
+    q = re.sub(r'\bs\d{1,2}\b.*$', ' ', q, flags=re.I)
     q = re.sub(r'\b(collection|trilogy|quadrilogy|anthology|saga|box\s*set)\b', ' ', q, flags=re.I)
     q = re.sub(r'[\[\]()+/|,]', ' ', q)
     q = re.sub(r'\s+', ' ', q).strip(' -–:;.')
-    return {'query': q, 'format': fmt, 'bundle': bundle, 'season': season}
+    return {'query': q, 'format': fmt, 'bundle': bundle, 'season': season, 'seasons': seasons}
+
+
+_NUM = r'(?:\d{1,2}|' + '|'.join(WORD_NUMBERS) + r')'
+
+
+def _num(word):
+    word = word.lower()
+    return int(word) if word.isdigit() else WORD_NUMBERS[word]
+
+
+def read_seasons(text):
+    """'Season 1' -> [1]; 'Seasons 1 and 2', 'Season One & Two', 'Seasons 1-3' -> [1, 2(, 3)];
+    'S2' -> [2]. [] when it names none."""
+    text = text or ''
+    m = re.search(r'\b(?:seasons?|series)\s+(' + _NUM + r')\s*(?:-|–|to|thru|through)\s*(' + _NUM + r')\b', text, re.I)
+    if m:
+        a, b = _num(m.group(1)), _num(m.group(2))
+        if 0 < a <= b <= a + 30:
+            return list(range(a, b + 1))
+    m = re.search(r'\b(?:seasons?|series)\s+(' + _NUM + r'(?:\s*(?:,|&|and|\+)\s*' + _NUM + r')*)\b', text, re.I)
+    if m:
+        return sorted({_num(w) for w in re.findall(_NUM, m.group(1), re.I) if _num(w) > 0})
+    m = re.search(r'\bs(\d{1,2})\b', text, re.I)
+    return [int(m.group(1))] if m else []
 
 
 def lookup_upc(upc):

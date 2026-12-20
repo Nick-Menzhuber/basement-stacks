@@ -630,7 +630,9 @@ def list_video_items():
 def search_titles():
     kind = request.args.get('kind') if request.args.get('kind') in ('movie', 'tv') else None
     try:
-        return jsonify({'results': movie_lookup.search(request.args.get('q', ''), kind)})
+        q = request.args.get('q', '')
+        read = movie_lookup.read_product_title(q)
+        return jsonify({'results': movie_lookup.search(q, kind), 'seasons': read['seasons']})
     except movie_lookup.MovieError as e:
         return _movie_error(e)
 

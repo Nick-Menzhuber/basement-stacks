@@ -339,7 +339,8 @@
         opts = opts || {};
         if (inContents(t)) return;
         var entry = { tmdb_type: t.tmdb_type, tmdb_id: t.tmdb_id, name: t.name, year: t.year, poster: t.poster,
-                      season_count: null, seasons: opts.season ? [opts.season] : [], also: [] };
+                      season_count: null, also: [],
+                      seasons: t.tmdb_type === 'tv' ? (opts.seasons || (opts.season ? [opts.season] : [])) : [] };
         contents.push(entry);
         renderContents();
         api('/admin/api/movies/details/' + t.tmdb_type + '/' + t.tmdb_id).then(function (d) {
@@ -430,17 +431,29 @@
             li.remove();
             return;
         }
-        addTitle(searchResults[+li.dataset.i]);
+        addTitle(searchResults[+li.dataset.i], { seasons: searchSeasons });
         $('results').innerHTML = '';
         $('title-q').value = '';
     });
 
+    var searchSeasons = [], autoAddSeasons = false;
     $('title-search').addEventListener('submit', function (e) {
         e.preventDefault();
         var q = $('title-q').value.trim();
         if (!q) return;
         $('results').innerHTML = '<li class="hint">Searching...</li>';
         api('/admin/api/movies/search?q=' + encodeURIComponent(q) + '&kind=' + $('title-kind').value).then(function (body) {
+            searchSeasons = body.seasons || [];
+            // "The Muppet Show Season 1": the show plainly matches, so add it with that season
+            var top = body.results[0];
+            if (autoAddSeasons && searchSeasons.length && top && top.tmdb_type === 'tv') {
+                autoAddSeasons = false;
+                addTitle(top, { seasons: searchSeasons });
+                $('results').innerHTML = '';
+                $('title-q').value = '';
+                return;
+            }
+            autoAddSeasons = false;
             showResults(body.results);
             if (!body.results.length) $('results').innerHTML = '<li class="hint">Nothing found. Try fewer words, or add the year.</li>';
         }).catch(function (err) { $('results').innerHTML = '<li class="hint">' + esc(err.message) + '</li>'; });
@@ -488,6 +501,7 @@
         } else {
             status('');
             openEditor({});
+            autoAddSeasons = true;
             $('title-q').value = text;
             $('title-search').requestSubmit();
         }
