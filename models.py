@@ -320,6 +320,16 @@ class Title(db.Model):
     updated_at = db.Column(db.DateTime, nullable=True)
 
 
+class TitlePoster(db.Model):
+    """A poster we supplied, for a title TMDB doesn't have (the movie we made
+    in high school). The title's poster_path is 'local:<version>'."""
+    __tablename__ = 'title_posters'
+
+    title_id = db.Column(db.Integer, db.ForeignKey('titles.id', ondelete='CASCADE'), primary_key=True)
+    image = db.deferred(db.Column(db.LargeBinary, nullable=False))   # JPEG
+    thumb = db.deferred(db.Column(db.LargeBinary, nullable=False))   # JPEG, small
+
+
 class VideoItem(db.Model):
     """A physical thing on the shelf: one disc, or a box set of several."""
     __tablename__ = 'video_items'

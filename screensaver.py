@@ -374,7 +374,7 @@ def _summary(kind, item):
                 'image': item.custom_image_url or item.image_url, 'shelf': 'Board game'}
     if kind == 'title':
         return {'name': item.name, 'meta': str(item.year or ''),
-                'image': movies.image(item.poster_path, 'w154'),
+                'image': movies.poster(item, 'w154'),
                 'shelf': 'Movie' if item.tmdb_type == 'movie' else 'TV'}
     if kind == 'videogame':
         import videogames

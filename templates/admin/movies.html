@@ -55,6 +55,27 @@
         <button type="submit" class="secondary">Search</button>
     </form>
     <ul id="results"></ul>
+    <p class="hint"><button type="button" class="link" id="homemade-open">Not on TMDB? Add it yourself</button></p>
+    <div id="homemade" hidden>
+        <h3 id="homemade-heading">A title TMDB doesn't have</h3>
+        <div class="fields">
+            <label class="wide">Title <input id="h-name"></label>
+            <label>Movie or show
+                <select id="h-kind"><option value="movie">Movie</option><option value="tv">TV show</option></select>
+            </label>
+            <label>Year <input id="h-year" inputmode="numeric" placeholder="e.g. 1998"></label>
+            <label>Directed by <input id="h-people" placeholder="e.g. all of us"></label>
+            <label id="h-runtime-label">Runtime (minutes) <input id="h-runtime" inputmode="numeric"></label>
+            <label id="h-seasons-label" hidden>Seasons <input id="h-seasons" inputmode="numeric"></label>
+            <label>Genre <input id="h-genres" placeholder="e.g. Action, Comedy"></label>
+            <label class="wide">About it <textarea id="h-overview" rows="3"></textarea></label>
+            <label class="wide">Poster <span id="h-poster-now" class="hint"></span><input type="file" id="h-poster" accept="image/*"></label>
+        </div>
+        <div class="actions">
+            <button type="button" id="homemade-save">Add it</button>
+            <button type="button" id="homemade-cancel" class="secondary">Cancel</button>
+        </div>
+    </div>
 
     <div class="actions">
         <button type="button" id="save-button">Add to the shelf</button>
@@ -303,6 +324,7 @@
         $('editor').hidden = true;
         editing = null;
         contents = [];
+        closeHomemade();
     }
 
     // A show's seasons on an item: c.seasons are whole seasons, c.parts[s] the
@@ -387,10 +409,11 @@
             }
             var also = c.also && c.also.length ? '<span class="also">Already on the shelf: ' +
                 esc(c.also.map(function (a) { return a.name + (a.format ? ' (' + a.format + ')' : ''); }).join(', ')) + '</span>' : '';
+            var mine = c.tmdb_id < 0 ? '<button type="button" class="link edit-homemade" data-i="' + i + '">Edit its details</button>' : '';
             var hide = c.id ? '<button type="button" class="link hide" data-i="' + i + '">' + (c.hidden ? 'Show on the shelf' : 'Hide from the shelf and TV') + '</button>' : '';
             return '<li class="entry' + (c.hidden ? ' hidden-title' : '') + '">' + posterHTML(c.poster) +
                 '<span class="info"><span class="name">' + esc(c.name) + kindTag(c.tmdb_type) + '</span>' +
-                '<span class="meta">' + esc(c.year || '') + '</span>' + also + seasons + hide +
+                '<span class="meta">' + esc(c.year || '') + '</span>' + also + seasons + mine + hide +
                 (c.id && !c.hidden ? '<span class="tvc" data-kind="title" data-id="' + c.id + '"></span>' : '') + '</span>' +
                 '<button type="button" class="remove" data-i="' + i + '" title="Take it off this item" aria-label="Remove">×</button></li>';
         }).join('');
@@ -402,6 +425,8 @@
             contents.splice(+t.dataset.i, 1);
             renderContents();
             refreshSuggestions();
+        } else if (t.classList.contains('edit-homemade')) {
+            openHomemade(contents[+t.dataset.i]);
         } else if (t.classList.contains('pick')) {
             var pc = contents[+t.closest('.seasons').dataset.i];
             pc.picking = !pc.picking;
@@ -463,7 +488,7 @@
     function addTitle(t, opts) {
         opts = opts || {};
         if (inContents(t)) return;
-        var entry = { tmdb_type: t.tmdb_type, tmdb_id: t.tmdb_id, name: t.name, year: t.year, poster: t.poster,
+        var entry = { tmdb_type: t.tmdb_type, tmdb_id: t.tmdb_id, name: t.name, year: t.year, poster: t.poster, id: t.id,
                       season_count: null, also: [], parts: {},
                       seasons: t.tmdb_type === 'tv' ? (opts.seasons || (opts.season ? [opts.season] : [])) : [] };
         contents.push(entry);
@@ -543,7 +568,7 @@
             var have = inContents(r) ? ' · on this item' : '';
             return '<li class="entry" data-i="' + i + '">' + posterHTML(r.poster) +
                 '<span class="info"><span class="name">' + esc(r.name) + kindTag(r.tmdb_type) + '</span>' +
-                '<span class="meta">' + esc((r.year || '') + have) + '</span></span></li>';
+                '<span class="meta">' + esc([r.year, r.homemade ? 'ours, not on TMDB' : ''].filter(Boolean).join(' · ') + have) + '</span></span></li>';
         }).join('');
         $('results').innerHTML = html;
     }
@@ -580,8 +605,75 @@
             }
             autoAddSeasons = false;
             showResults(body.results);
-            if (!body.results.length) $('results').innerHTML = '<li class="hint">Nothing found. Try fewer words, or add the year.</li>';
+            if (!body.results.length) $('results').innerHTML = '<li class="hint">Nothing found. Try fewer words or add the year, or add it yourself below.</li>';
         }).catch(function (err) { $('results').innerHTML = '<li class="hint">' + esc(err.message) + '</li>'; });
+    });
+
+    // ---- Homemade titles: ones TMDB doesn't have ----
+
+    var homemadeFor = null;      // the contents entry being edited, or null for a new one
+    function homemadeKind() {
+        var tv = $('h-kind').value === 'tv';
+        $('h-runtime-label').hidden = tv;
+        $('h-seasons-label').hidden = !tv;
+    }
+    $('h-kind').addEventListener('change', homemadeKind);
+
+    function openHomemade(entry) {
+        homemadeFor = entry || null;
+        ['h-name', 'h-year', 'h-people', 'h-runtime', 'h-seasons', 'h-genres', 'h-overview', 'h-poster'].forEach(function (id) { $(id).value = ''; });
+        $('h-kind').value = 'movie'; $('h-kind').disabled = false;
+        $('h-poster-now').textContent = '';
+        $('homemade-heading').textContent = entry ? 'Edit ' + entry.name : "A title TMDB doesn't have";
+        $('homemade-save').textContent = entry ? 'Save details' : 'Add it';
+        $('homemade').hidden = false;
+        $('homemade-open').hidden = true;
+        if (!entry) {
+            $('h-name').value = $('title-q').value.trim();
+            homemadeKind();
+            $('h-name').focus();
+            return;
+        }
+        api('/admin/api/movies/homemade/' + entry.id).then(function (r) {
+            var t = r.title;
+            $('h-name').value = t.name || ''; $('h-kind').value = t.tmdb_type; $('h-kind').disabled = true;
+            $('h-year').value = t.year || ''; $('h-people').value = t.people || '';
+            $('h-runtime').value = t.runtime || ''; $('h-seasons').value = t.seasons || '';
+            $('h-genres').value = t.genres || ''; $('h-overview').value = t.overview || '';
+            $('h-poster-now').textContent = t.poster ? '(has one: pick a photo to replace it)' : '';
+            homemadeKind();
+        }).catch(function (err) { alert(err.message); });
+    }
+    function closeHomemade() {
+        $('homemade').hidden = true;
+        $('homemade-open').hidden = false;
+        homemadeFor = null;
+    }
+    $('homemade-open').addEventListener('click', function () { openHomemade(null); });
+    $('homemade-cancel').addEventListener('click', closeHomemade);
+    $('homemade-save').addEventListener('click', function () {
+        var form = new FormData();
+        form.append('name', $('h-name').value); form.append('kind', $('h-kind').value);
+        form.append('year', $('h-year').value); form.append('people', $('h-people').value);
+        form.append('runtime', $('h-runtime').value); form.append('seasons', $('h-seasons').value);
+        form.append('genres', $('h-genres').value); form.append('overview', $('h-overview').value);
+        if ($('h-poster').files[0]) form.append('poster', $('h-poster').files[0]);
+        var entry = homemadeFor;
+        $('homemade-save').disabled = true;
+        api('/admin/api/movies/homemade' + (entry ? '/' + entry.id : ''), { method: 'POST', body: form }).then(function (r) {
+            var t = r.title;
+            closeHomemade();
+            if (entry) {
+                entry.name = t.name; entry.year = t.year; entry.poster = t.poster; entry.season_count = t.seasons;
+                renderContents();
+                load();
+            } else {
+                addTitle(t);
+                $('results').innerHTML = '';
+                $('title-q').value = '';
+            }
+        }).catch(function (err) { alert(err.message); })
+          .then(function () { $('homemade-save').disabled = false; });
     });
 
     // ---- Barcode or title ----

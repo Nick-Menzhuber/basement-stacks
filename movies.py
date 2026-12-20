@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import requests
 
 from models import (db, Title, VideoItem, VideoItemTitle, ShelfGroup, ShelfGroupCollection,
-                    ShelfGroupTitle, TvSeason)
+                    ShelfGroupTitle, TvSeason, TitlePoster)
 
 TMDB = 'https://api.themoviedb.org/3'
 IMAGES = 'https://image.tmdb.org/t/p'
@@ -57,8 +57,27 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def image(path, size='w342'):
+def image(path, size='w342', title_id=None):
+    """A TMDB image URL; or for a poster we supplied ('local:<version>'), ours."""
+    if path and path.startswith('local:'):
+        if not title_id:
+            return None
+        small = size in ('w92', 'w154', 'w185')
+        return f"/movies/{title_id}/{'thumb' if small else 'poster'}.jpg?v={path[6:]}"
     return f'{IMAGES}/{size}{path}' if path else None
+
+
+def poster(title, size='w342'):
+    return image(title.poster_path, size, title.id)
+
+
+def is_homemade(title):
+    """Titles TMDB doesn't have get a negative id, so they never clash with one."""
+    return (title.tmdb_id or 0) < 0
+
+
+def title_url(title):
+    return None if is_homemade(title) else f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}'
 
 
 # ---- TMDB ----
@@ -109,6 +128,7 @@ def search(query, kind=None):
     if m:
         year = int(m.group(1) or m.group(2))
         query = query[:m.start()].strip() or query
+    homemade = _search_homemade(query, kind)
     # "The Muppet Show Season 1 (DVD)": search for the show, not the box
     read = read_product_title(query)
     if read['query'] and read['query'].lower() != query.lower():
@@ -118,18 +138,92 @@ def search(query, kind=None):
         if year:
             params['year'] = year
         data = tmdb_get('/search/movie', **params) or {}
-        return [_result(r, 'movie') for r in data.get('results', [])[:12]]
+        return homemade + [_result(r, 'movie') for r in data.get('results', [])[:12]]
     if kind == 'tv':
         params = {'query': query, 'include_adult': 'false'}
         if year:
             params['first_air_date_year'] = year
         data = tmdb_get('/search/tv', **params) or {}
-        return [_result(r, 'tv') for r in data.get('results', [])[:12]]
+        return homemade + [_result(r, 'tv') for r in data.get('results', [])[:12]]
     data = tmdb_get('/search/multi', query=query, include_adult='false') or {}
     results = [_result(r) for r in data.get('results', []) if r.get('media_type') in ('movie', 'tv')]
     if year:   # put the year's match first, without losing the rest
         results.sort(key=lambda r: r['year'] != year)
-    return results[:12]
+    return homemade + results[:12]
+
+
+def _search_homemade(query, kind=None):
+    """Our own titles (not on TMDB) whose name matches, so they can go on items."""
+    from flask import has_app_context
+    if not has_app_context() or not query.strip():
+        return []
+    q = Title.query.filter(Title.tmdb_id < 0, Title.name.ilike(f'%{query.strip()}%'))
+    if kind in ('movie', 'tv'):
+        q = q.filter(Title.tmdb_type == kind)
+    return [dict(_brief_result(t), homemade=True) for t in q.order_by(Title.name).limit(5)]
+
+
+def _brief_result(t):
+    return {'tmdb_type': t.tmdb_type, 'tmdb_id': t.tmdb_id, 'name': t.name, 'year': t.year,
+            'poster': poster(t, 'w154'), 'overview': (t.overview or '')[:300]}
+
+
+# ---- Homemade titles: ones TMDB doesn't have ----
+
+def save_homemade(data, title=None, poster_upload=None):
+    """Create or edit a title by hand: {kind, name, year, people, runtime, overview, genres}."""
+    name = (data.get('name') or '').strip()[:300]
+    if not name:
+        raise MovieError('Give it a title')
+    kind = data.get('kind') if data.get('kind') in ('movie', 'tv') else 'movie'
+
+    def num(key, lo, hi):
+        v = str(data.get(key) or '').strip()
+        if not v:
+            return None
+        if not v.isdigit() or not lo <= int(v) <= hi:
+            raise MovieError(f"That {key} doesn't look right")
+        return int(v)
+
+    if title is None:
+        lowest = db.session.query(db.func.min(Title.tmdb_id)).scalar() or 0
+        title = Title(tmdb_type=kind, tmdb_id=min(lowest, 0) - 1, date_added=_now())
+        db.session.add(title)
+    elif not is_homemade(title):
+        raise MovieError('Only homemade titles can be edited by hand')
+    title.tmdb_type = kind if not title.copies else title.tmdb_type
+    title.name = name
+    title.sort_name = sort_name(name)
+    title.year = num('year', 1880, 2100)
+    title.runtime = num('runtime', 1, 2000) if kind == 'movie' else None
+    title.season_count = (num('seasons', 1, 100) or 1) if title.tmdb_type == 'tv' else None
+    title.people = (data.get('people') or '').strip()[:300] or None
+    title.genres = (data.get('genres') or '').strip()[:300] or None
+    title.overview = (data.get('overview') or '').strip()[:4000] or None
+    title.updated_at = _now()
+    db.session.flush()
+    if poster_upload is not None:
+        import books
+        try:
+            big, small = books.process_cover(poster_upload)
+        except books.BookError as e:
+            raise MovieError(str(e))
+        existing = db.session.get(TitlePoster, title.id)
+        if existing:
+            existing.image, existing.thumb = big, small
+        else:
+            db.session.add(TitlePoster(title_id=title.id, image=big, thumb=small))
+        title.poster_path = f'local:{int(_now().timestamp())}'
+    elif data.get('remove_poster'):
+        TitlePoster.query.filter_by(title_id=title.id).delete()
+        title.poster_path = None
+    db.session.commit()
+    return title
+
+
+def homemade_dict(title):
+    return dict(_brief_result(title), id=title.id, people=title.people, runtime=title.runtime,
+                genres=title.genres, overview=title.overview, seasons=title.season_count, homemade=True)
 
 
 def search_collections(query):
@@ -214,6 +308,8 @@ def get_or_create_title(kind, tmdb_id):
     title = Title.query.filter_by(tmdb_type=kind, tmdb_id=tmdb_id).first()
     if title:
         return title
+    if tmdb_id < 0:
+        raise MovieError("That homemade title isn't here any more")
     details = fetch_details(kind, tmdb_id)
     seasons = details.pop('_seasons', None)
     title = Title(tmdb_type=kind, tmdb_id=tmdb_id, date_added=_now(), updated_at=_now(), **details)
@@ -226,6 +322,8 @@ def get_or_create_title(kind, tmdb_id):
 
 
 def refresh_title(title):
+    if is_homemade(title):
+        return      # nothing on TMDB to refresh from
     details = fetch_details(title.tmdb_type, title.tmdb_id)
     seasons = details.pop('_seasons', None)
     for key, value in details.items():
@@ -624,7 +722,7 @@ def title_dict(title):
     return {
         'id': title.id, 'tmdb_type': title.tmdb_type, 'tmdb_id': title.tmdb_id,
         'name': title.name, 'year': title.year, 'end_year': title.end_year,
-        'poster': image(title.poster_path, 'w154'), 'season_count': title.season_count,
+        'poster': poster(title, 'w154'), 'season_count': title.season_count,
         'collection_id': title.collection_id, 'collection_name': title.collection_name,
         'certification': title.certification, 'hidden': title.hidden,
     }
@@ -749,7 +847,7 @@ def shelf_card(title, order=None):
         'id': title.id, 'kind': title.tmdb_type, 'tmdb_id': title.tmdb_id,
         'name': title.name, 'sort': sort_key, 'rank': rank,
         'year': title.year, 'years': str(years) if years else None,
-        'poster': image(title.poster_path, 'w342'),
+        'poster': poster(title, 'w342'),
         'formats': formats,
         'chips': chips,
         'seasons': owned,
@@ -757,7 +855,7 @@ def shelf_card(title, order=None):
         'people': title.people, 'genres': title.genres,
         'collection': title.collection_name,
         'added': added.isoformat() if added else None,
-        'url': f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}',
+        'url': title_url(title),
     }
 
 
@@ -784,7 +882,7 @@ def title_payload(title):
         'artist': line,
         'release_year': None,
         'meta': ' · '.join(str(m) for m in meta if m),
-        'cover_image_url': image(title.poster_path, 'w780'),
+        'cover_image_url': poster(title, 'w780'),
         'backdrop_image_url': image(title.backdrop_path, 'w1280'),
         'chips': card['chips'],
         'formats': [],
@@ -796,7 +894,7 @@ def title_payload(title):
 
 def _brief(title):
     return {'id': title.id, 'name': title.name, 'year': title.year,
-            'poster': image(title.poster_path, 'w154'), 'kind': title.tmdb_type,
+            'poster': poster(title, 'w154'), 'kind': title.tmdb_type,
             'collection_id': title.collection_id, 'collection_name': title.collection_name}
 
 

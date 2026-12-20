@@ -350,7 +350,7 @@ def watchlist(who):
 def brief(title):
     return {'id': title.id, 'kind': title.tmdb_type, 'tmdb_id': title.tmdb_id,
             'name': title.name, 'year': title.year,
-            'poster': movies.image(title.poster_path, 'w154'),
+            'poster': movies.poster(title, 'w154'),
             'on_shelf': bool(title.copies)}
 
 
@@ -402,10 +402,10 @@ def _public_card(title):
     return {'id': title.id, 'kind': title.tmdb_type, 'name': title.name,
             'sort': title.sort_name or movies.sort_name(title.name),
             'year': title.year, 'years': _years(title),
-            'poster': movies.image(title.poster_path, 'w342'),
+            'poster': movies.poster(title, 'w342'),
             'formats': formats, 'chips': chips,
             'owned': bool(title.copies),
-            'url': f'https://www.themoviedb.org/{title.tmdb_type}/{title.tmdb_id}'}
+            'url': movies.title_url(title)}
 
 
 def public_watched():
@@ -490,7 +490,7 @@ def catch_up_candidates(who):
             if aired and aired <= seen:
                 continue
             some = bool(seen)
-        out.append(dict(brief(t), poster=movies.image(t.poster_path, 'w185'), partly=some,
+        out.append(dict(brief(t), poster=movies.poster(t, 'w185'), partly=some,
                         sort=t.sort_name or movies.sort_name(t.name)))
     out.sort(key=lambda c: c['sort'])
     return out

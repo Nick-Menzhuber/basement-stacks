@@ -517,14 +517,14 @@ def movie_shelf():
     seen = watchlog.shelf_status()
     for c in cards:
         c['seen'] = seen.get(c['id'])
-    watching = [{'id': t.id, 'name': t.name, 'poster': movies.image(t.poster_path, 'w342'),
+    watching = [{'id': t.id, 'name': t.name, 'poster': movies.poster(t, 'w342'),
                  'season': nxt[0] if nxt else None, 'owned': bool(t.copies),
                  'url': f'https://www.themoviedb.org/tv/{t.tmdb_id}'}
                 for t, nxt in watchlog.now_watching()]
     back, unfinished = watchlog.show_rows()
 
     def row(title, nxt):
-        return {'id': title.id, 'name': title.name, 'poster': movies.image(title.poster_path, 'w342'),
+        return {'id': title.id, 'name': title.name, 'poster': movies.poster(title, 'w342'),
                 'next': nxt, 'owned': bool(title.copies),
                 'url': f'https://www.themoviedb.org/tv/{title.tmdb_id}'}
     back = [row(t, n) for t, n in back]
@@ -584,6 +584,16 @@ def book_cover(id):
         return '', 404
     response = Response(book.cover, mimetype='image/jpeg')
     response.headers['Cache-Control'] = 'public, max-age=86400'
+    return response
+
+@app.route('/movies/<int:id>/<any(poster, thumb):size>.jpg')
+def title_poster(id, size):
+    """A poster we supplied for a title TMDB doesn't have. Hidden titles stay private."""
+    from models import Title, TitlePoster
+    Title.query.filter_by(id=id, hidden=False).first_or_404()
+    p = TitlePoster.query.get_or_404(id)
+    response = Response(p.thumb if size == 'thumb' else p.image, mimetype='image/jpeg')
+    response.headers['Cache-Control'] = 'public, max-age=604800'
     return response
 
 @app.route('/books/<int:id>/thumb.jpg')

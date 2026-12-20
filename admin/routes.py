@@ -672,7 +672,7 @@ def movie_collection(collection_id):
         part['owned'] = part['tmdb_id'] in owned
     return jsonify(found)
 
-@admin_bp.route('/api/movies/details/<kind>/<int:tmdb_id>')
+@admin_bp.route('/api/movies/details/<kind>/<int(signed=True):tmdb_id>')
 @login_required
 def title_details(kind, tmdb_id):
     """What the editor needs when a title is picked: a movie's collection, so the
@@ -680,8 +680,14 @@ def title_details(kind, tmdb_id):
     if kind not in ('movie', 'tv'):
         return jsonify({'error': 'Unknown title type'}), 400
     existing = Title.query.filter_by(tmdb_type=kind, tmdb_id=tmdb_id).first()
+    if tmdb_id < 0:      # homemade: nothing to ask TMDB
+        if not existing:
+            return jsonify({'error': "That homemade title isn't here any more"}), 404
+        details = {'name': existing.name, 'year': existing.year, 'season_count': existing.season_count,
+                   'collection_id': None, 'collection_name': None}
     try:
-        details = movie_lookup.fetch_details(kind, tmdb_id)
+        if tmdb_id >= 0:
+            details = movie_lookup.fetch_details(kind, tmdb_id)
     except movie_lookup.MovieError as e:
         return _movie_error(e)
     copies = []
@@ -718,6 +724,39 @@ def update_video_item(id):
 def delete_video_item(id):
     movie_lookup.delete_item(db.get_or_404(VideoItem, id))
     return jsonify({'deleted': id})
+
+def _homemade_form():
+    """JSON, or a form with a poster photo attached."""
+    if request.files.get('poster'):
+        return request.form.to_dict(), request.files['poster'].stream
+    return request.get_json(silent=True) or request.form.to_dict(), None
+
+
+@admin_bp.route('/api/movies/homemade', methods=['POST'])
+@login_required
+def add_homemade_title():
+    """A movie or show TMDB doesn't have, entered by hand."""
+    data, upload = _homemade_form()
+    try:
+        title = movie_lookup.save_homemade(data, poster_upload=upload)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify({'title': movie_lookup.homemade_dict(title)})
+
+
+@admin_bp.route('/api/movies/homemade/<int:id>', methods=['GET', 'POST'])
+@login_required
+def edit_homemade_title(id):
+    title = db.get_or_404(Title, id)
+    if request.method == 'GET':
+        return jsonify({'title': movie_lookup.homemade_dict(title)})
+    data, upload = _homemade_form()
+    try:
+        title = movie_lookup.save_homemade(data, title=title, poster_upload=upload)
+    except movie_lookup.MovieError as e:
+        return _movie_error(e, 400)
+    return jsonify({'title': movie_lookup.homemade_dict(title)})
+
 
 @admin_bp.route('/api/movies/titles/<int:id>', methods=['PATCH'])
 @login_required

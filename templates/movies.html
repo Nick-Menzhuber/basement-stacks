@@ -85,7 +85,7 @@
     </div>
 
     {% macro show_card(w, line) %}
-            <a class="game-card movie-card" href="{{ w.url }}" target="_blank" rel="noopener">
+            <a class="game-card movie-card"{% if w.url %} href="{{ w.url }}" target="_blank" rel="noopener"{% endif %}>
                 <div class="poster-box">{% if w.poster %}<img src="{{ w.poster }}" alt="" loading="lazy">{% else %}<span>{{ w.name }}</span>{% endif %}</div>
                 <h2>{{ w.name }}</h2>
                 <p>{{ line }}</p>
@@ -187,7 +187,7 @@
             var badge = tab === 'shelf'
                 ? (t.seen === 'watched' ? '<span class="seen-badge" title="Watched">✓</span>' : t.seen === 'watching' ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '')
                 : (tab === 'watched' && t.watching ? '<span class="seen-badge watching" title="Watching now">▶</span>' : '');
-            return '<a class="game-card movie-card" id="title-' + t.id + '" href="' + esc(t.url) + '" target="_blank" rel="noopener">' +
+            return '<a class="game-card movie-card" id="title-' + t.id + '"' + (t.url ? ' href="' + esc(t.url) + '" target="_blank" rel="noopener"' : '') + '>' +
                 '<div class="poster-box">' + (t.poster ? '<img src="' + esc(t.poster) + '" alt="" loading="lazy">' : '<span>' + esc(t.name) + '</span>') + badge + '</div>' +
                 '<h2>' + esc(t.name) + '</h2>' +
                 (meta ? '<p>' + meta + '</p>' : '') +
