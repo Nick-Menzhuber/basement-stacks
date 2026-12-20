@@ -877,14 +877,6 @@ body {
    GAME SHELF (/games)
    ===================== */
 
-#games-link {
-    color: #888888;
-    text-decoration: none;
-    white-space: nowrap;
-}
-#games-link:hover { color: #f0f0f0; }
-#movies-link { color: #888888; text-decoration: none; white-space: nowrap; }
-#movies-link:hover { color: #f0f0f0; }
 
 .games-page #controls { padding: 0 20px; }
 
@@ -1121,8 +1113,6 @@ body { position: relative; }
 @media (max-width: 640px) {
     .movie-grid { grid-template-columns: repeat(2, 1fr); }
 }
-#arcade-link { color: #888888; text-decoration: none; white-space: nowrap; }
-#arcade-link:hover { color: #f0f0f0; }
 
 /* =====================
    THE ARCADE (/arcade): box art, with the format icon in the corner like the records

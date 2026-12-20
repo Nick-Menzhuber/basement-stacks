@@ -67,13 +67,7 @@ def clean_discogs_markup(text):
 @app.route('/')
 def welcome():
     releases = Release.query.join(Artist).order_by(Artist.sort_name, Release.release_year).limit(10).all()
-    from models import Game, Title, VideoGame
-    game_count = Game.query.filter(Game.hidden == False).count()
-    movie_count = Title.query.filter(Title.hidden == False, Title.copies.any()).count()
-    videogame_count = VideoGame.query.filter(VideoGame.hidden == False, VideoGame.copies.any()).count()
-    return render_template('index.html', releases=releases, format_counts=format_counts(),
-                           game_count=game_count, movie_count=movie_count,
-                           videogame_count=videogame_count)
+    return render_template('index.html', releases=releases, format_counts=format_counts())
 
 # How the header names each format, in the order it lists them
 FORMAT_COUNT_LABELS = [('Vinyl', 'LPs'), ('CD', 'CDs'), ('Cassette', 'tapes'), ('7"', '45s')]
