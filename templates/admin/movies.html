@@ -153,10 +153,13 @@
     .eps-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.85rem; color: #ccc; margin-bottom: 0.35rem; }
     .eps-head .grow { flex: 1; }
     .eps-head .hint { font-size: 0.75rem; color: #777; }
-    .eps ol { list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow-y: auto; columns: 2 16rem; column-gap: 1rem; }
+    .eps ol { list-style: none; margin: 0; padding: 0; columns: 2 16rem; column-gap: 1rem; }
+    .eps-foot { display: flex; justify-content: flex-end; margin-top: 0.4rem; }
     .eps li { break-inside: avoid; }
     .eps label { display: flex; gap: 0.45rem; align-items: baseline; font-size: 0.82rem; color: #bbb; padding: 0.12rem 0; cursor: pointer; user-select: none; }
-    .eps label input { width: auto; margin: 0; flex: none; }
+    .eps label input { width: auto; margin: 0; padding: 0; flex: none; }
+    .eps .shift-hint { display: none; }
+    @media (hover: hover) { .eps .shift-hint { display: inline; } }
     .eps label .n { color: #777; min-width: 1.6rem; text-align: right; font-variant-numeric: tabular-nums; }
     .hidden-title .name { color: #777; text-decoration: line-through; }
 
@@ -321,14 +324,15 @@
     function episodesHTML(c, i) {
         var s = c.openSeason, picked = c.parts[s] || [];
         var head = '<div class="eps-head"><strong>Season ' + s + '</strong><span class="grow hint">' +
-            (c.eps ? 'Tick the episodes on this set. Shift-click to tick a run.' : 'Loading episodes...') + '</span>' +
+            (c.eps ? 'Tick the episodes on this set.<span class="shift-hint"> Shift-click to tick a run.</span>' : 'Loading episodes...') + '</span>' +
             '<button type="button" class="link" data-eps="all">All</button><button type="button" class="link" data-eps="none">None</button>' +
             '<button type="button" class="secondary" data-eps="done">Done</button></div>';
         var list = (c.eps || []).map(function (e, k) {
             return '<li><label><input type="checkbox" data-k="' + k + '"' + (picked.indexOf(e.n) !== -1 ? ' checked' : '') + '>' +
                 '<span class="n">' + e.n + '</span><span>' + esc(e.name) + '</span></label></li>';
         }).join('');
-        return '<div class="eps" data-i="' + i + '">' + head + '<ol>' + list + '</ol></div>';
+        var foot = c.eps && c.eps.length > 12 ? '<div class="eps-foot"><button type="button" class="secondary" data-eps="done">Done</button></div>' : '';
+        return '<div class="eps" data-i="' + i + '">' + head + '<ol>' + list + '</ol>' + foot + '</div>';
     }
 
     function openSeason(c, s) {
