@@ -636,6 +636,14 @@ def search_titles():
     except movie_lookup.MovieError as e:
         return _movie_error(e)
 
+@admin_bp.route('/api/movies/episodes/<int:tmdb_id>/<int:season>')
+@login_required
+def season_episodes(tmdb_id, season):
+    try:
+        return jsonify({'episodes': movie_lookup.episodes(tmdb_id, season)})
+    except movie_lookup.MovieError as e:
+        return _movie_error(e)
+
 @admin_bp.route('/api/movies/scan')
 @login_required
 def scan_video():

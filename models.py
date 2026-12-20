@@ -335,13 +335,14 @@ class VideoItem(db.Model):
 
 
 class VideoItemTitle(db.Model):
-    """What's on an item. seasons is for TV: '1,2,3', or empty for all of it."""
+    """What's on an item. seasons is for TV: '1,2,3', or empty for all of it;
+    '1:1-13' is episodes 1 to 13 of season 1 (sets sold by story, not season)."""
     __tablename__ = 'video_item_titles'
 
     id = db.Column(db.Integer, primary_key=True)
     item_id = db.Column(db.Integer, db.ForeignKey('video_items.id', ondelete='CASCADE'), nullable=False, index=True)
     title_id = db.Column(db.Integer, db.ForeignKey('titles.id'), nullable=False, index=True)
-    seasons = db.Column(db.String(200), nullable=True)
+    seasons = db.Column(db.Text, nullable=True)                 # '1,2' or '1:1-13' (episodes)
     position = db.Column(db.Integer, nullable=False, default=0)
 
     item = db.relationship('VideoItem', backref=db.backref(

@@ -146,6 +146,18 @@
     }
     .seasons .s.on { background: #4a7c59; border-color: #4a7c59; color: #fff; }
     .seasons .whole { font-size: 0.78rem; color: #888; margin-left: 0.3rem; }
+    .seasons .s.part { border-color: #4a7c59; color: #cfe5d4; background: #23382a; }
+    .seasons.picking .s { border-style: dashed; }
+    .seasons .pick { font-size: 0.78rem; }
+    .eps { margin-top: 0.5rem; border: 1px solid #333; border-radius: 6px; padding: 0.5rem 0.6rem; background: #161616; }
+    .eps-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.85rem; color: #ccc; margin-bottom: 0.35rem; }
+    .eps-head .grow { flex: 1; }
+    .eps-head .hint { font-size: 0.75rem; color: #777; }
+    .eps ol { list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow-y: auto; columns: 2 16rem; column-gap: 1rem; }
+    .eps li { break-inside: avoid; }
+    .eps label { display: flex; gap: 0.45rem; align-items: baseline; font-size: 0.82rem; color: #bbb; padding: 0.12rem 0; cursor: pointer; user-select: none; }
+    .eps label input { width: auto; margin: 0; flex: none; }
+    .eps label .n { color: #777; min-width: 1.6rem; text-align: right; font-variant-numeric: tabular-nums; }
     .hidden-title .name { color: #777; text-decoration: line-through; }
 
     #suggest .box { background: #1f2420; border: 1px solid #344236; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.8rem 0; }
@@ -251,7 +263,8 @@
             contents: item.contents.map(function (c) {
                 return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, name: c.name, year: c.year, poster: c.poster,
                          season_count: c.season_count, id: c.id, hidden: c.hidden,
-                         seasons: (c.seasons || '').split(',').filter(Boolean).map(Number) };
+                         seasons: (c.season_parts || []).filter(function (p) { return typeof p === 'number'; }),
+                         parts: partsFrom(c.season_parts) };
             })
         });
     }
@@ -289,17 +302,84 @@
         contents = [];
     }
 
+    // A show's seasons on an item: c.seasons are whole seasons, c.parts[s] the
+    // episodes of a season it only has some of (sets sold by story, not season)
+    function partsFrom(list) {
+        var parts = {};
+        (list || []).forEach(function (p) { if (typeof p === 'object') parts[p.season] = p.episodes.slice(); });
+        return parts;
+    }
+    function seasonsPayload(c) {
+        var out = c.seasons.slice();
+        Object.keys(c.parts || {}).forEach(function (s) {
+            if (c.parts[s].length && out.indexOf(+s) === -1) out.push({ season: +s, episodes: c.parts[s] });
+        });
+        return out;
+    }
+    function hasParts(c) { return Object.keys(c.parts || {}).some(function (s) { return c.parts[s].length; }); }
+
+    function episodesHTML(c, i) {
+        var s = c.openSeason, picked = c.parts[s] || [];
+        var head = '<div class="eps-head"><strong>Season ' + s + '</strong><span class="grow hint">' +
+            (c.eps ? 'Tick the episodes on this set. Shift-click to tick a run.' : 'Loading episodes...') + '</span>' +
+            '<button type="button" class="link" data-eps="all">All</button><button type="button" class="link" data-eps="none">None</button>' +
+            '<button type="button" class="secondary" data-eps="done">Done</button></div>';
+        var list = (c.eps || []).map(function (e, k) {
+            return '<li><label><input type="checkbox" data-k="' + k + '"' + (picked.indexOf(e.n) !== -1 ? ' checked' : '') + '>' +
+                '<span class="n">' + e.n + '</span><span>' + esc(e.name) + '</span></label></li>';
+        }).join('');
+        return '<div class="eps" data-i="' + i + '">' + head + '<ol>' + list + '</ol></div>';
+    }
+
+    function openSeason(c, s) {
+        c.openSeason = s; c.eps = null; c.lastEp = null;
+        if (c.seasons.indexOf(s) !== -1 && !(c.parts[s] || []).length) c.wholeBefore = s;
+        renderContents();
+        api('/admin/api/movies/episodes/' + c.tmdb_id + '/' + s).then(function (r) {
+            if (c.openSeason !== s) return;
+            c.eps = r.episodes;
+            if (c.wholeBefore === s) {      // was the whole season: start with everything ticked
+                c.parts[s] = r.episodes.map(function (e) { return e.n; });
+                c.seasons.splice(c.seasons.indexOf(s), 1);
+                c.wholeBefore = null;
+            }
+            renderContents();
+        }).catch(function (err) { c.openSeason = null; renderContents(); alert(err.message); });
+    }
+
+    // Done picking: all of a season's episodes is just the season
+    function closeSeason(c) {
+        var s = c.openSeason, picked = c.parts[s] || [];
+        if (c.eps && c.eps.length && picked.length >= c.eps.length) {
+            delete c.parts[s];
+            if (c.seasons.indexOf(s) === -1) c.seasons.push(s);
+            c.seasons.sort(function (a, b) { return a - b; });
+        } else if (!picked.length) {
+            delete c.parts[s];
+        }
+        c.openSeason = null; c.eps = null;
+        renderContents();
+    }
+
     function renderContents() {
         $('contents-empty').hidden = contents.length > 0;
         $('contents').innerHTML = contents.map(function (c, i) {
             var seasons = '';
+            c.parts = c.parts || {};
             if (c.tmdb_type === 'tv' && c.season_count) {
                 var buttons = '';
                 for (var s = 1; s <= c.season_count; s++) {
-                    buttons += '<button type="button" class="s' + (c.seasons.indexOf(s) !== -1 ? ' on' : '') + '" data-s="' + s + '">S' + s + '</button>';
+                    var part = (c.parts[s] || []).length;
+                    var cls = c.seasons.indexOf(s) !== -1 ? ' on' : (part ? ' part' : '');
+                    buttons += '<button type="button" class="s' + cls + '" data-s="' + s + '"' +
+                        (part ? ' title="' + part + ' episodes"' : '') + '>S' + s + (part ? ' · ' + part : '') + '</button>';
                 }
-                seasons = '<span class="seasons" data-i="' + i + '">' + buttons +
-                    '<span class="whole">' + (c.seasons.length ? '' : 'None ticked: the whole show') + '</span></span>';
+                var hint = c.picking ? 'Tap a season to pick its episodes' :
+                    (c.seasons.length || hasParts(c) ? '' : 'None ticked: the whole show');
+                seasons = '<span class="seasons' + (c.picking ? ' picking' : '') + '" data-i="' + i + '">' + buttons +
+                    '<span class="whole">' + hint + '</span>' +
+                    '<button type="button" class="link pick">' + (c.picking ? 'Whole seasons' : 'Only some episodes?') + '</button></span>' +
+                    (c.openSeason ? episodesHTML(c, i) : '');
             }
             var also = c.also && c.also.length ? '<span class="also">Already on the shelf: ' +
                 esc(c.also.map(function (a) { return a.name + (a.format ? ' (' + a.format + ')' : ''); }).join(', ')) + '</span>' : '';
@@ -318,8 +398,23 @@
             contents.splice(+t.dataset.i, 1);
             renderContents();
             refreshSuggestions();
+        } else if (t.classList.contains('pick')) {
+            var pc = contents[+t.closest('.seasons').dataset.i];
+            pc.picking = !pc.picking;
+            if (!pc.picking && pc.openSeason) closeSeason(pc); else renderContents();
+        } else if (t.dataset.eps) {
+            var ec = contents[+t.closest('.eps').dataset.i];
+            if (t.dataset.eps === 'done') return closeSeason(ec);
+            if (!ec.eps) return;
+            ec.parts[ec.openSeason] = t.dataset.eps === 'all' ? ec.eps.map(function (x) { return x.n; }) : [];
+            renderContents();
         } else if (t.classList.contains('s')) {
             var c = contents[+t.closest('.seasons').dataset.i], s = +t.dataset.s;
+            if (c.openSeason && c.openSeason !== s) closeSeason(c);
+            if (c.picking || (c.parts[s] || []).length) {
+                if (c.openSeason === s) return closeSeason(c);
+                return openSeason(c, s);
+            }
             var at = c.seasons.indexOf(s);
             if (at === -1) c.seasons.push(s); else c.seasons.splice(at, 1);
             c.seasons.sort(function (a, b) { return a - b; });
@@ -334,12 +429,38 @@
         }
     });
 
+    // Ticking episodes: shift-click ticks everything between this one and the last
+    $('contents').addEventListener('change', function (e) {
+        var box = e.target;
+        if (!box.matches('.eps input[type=checkbox]')) return;
+        var c = contents[+box.closest('.eps').dataset.i], k = +box.dataset.k;
+        var picked = c.parts[c.openSeason] = c.parts[c.openSeason] || [];
+        var lo = k, hi = k;
+        if (c.shift && c.lastEp !== null && c.lastEp !== undefined) { lo = Math.min(k, c.lastEp); hi = Math.max(k, c.lastEp); }
+        for (var j = lo; j <= hi; j++) {
+            var n = c.eps[j].n, at = picked.indexOf(n);
+            if (box.checked && at === -1) picked.push(n);
+            if (!box.checked && at !== -1) picked.splice(at, 1);
+        }
+        picked.sort(function (a, b) { return a - b; });
+        c.lastEp = k;
+        var list = box.closest('ol'), top = list.scrollTop;
+        renderContents();
+        var again = $('contents').querySelector('.eps ol');
+        if (again) again.scrollTop = top;
+    });
+    $('contents').addEventListener('click', function (e) {
+        if (e.target.matches('.eps input[type=checkbox]')) {
+            contents[+e.target.closest('.eps').dataset.i].shift = e.shiftKey;
+        }
+    }, true);
+
     // Add a title; look up its details for seasons, its collection, and other copies
     function addTitle(t, opts) {
         opts = opts || {};
         if (inContents(t)) return;
         var entry = { tmdb_type: t.tmdb_type, tmdb_id: t.tmdb_id, name: t.name, year: t.year, poster: t.poster,
-                      season_count: null, also: [],
+                      season_count: null, also: [], parts: {},
                       seasons: t.tmdb_type === 'tv' ? (opts.seasons || (opts.season ? [opts.season] : [])) : [] };
         contents.push(entry);
         renderContents();
@@ -540,11 +661,12 @@
     // ---- Save / delete ----
 
     $('save-button').addEventListener('click', function () {
+        contents.forEach(function (c) { if (c.openSeason) closeSeason(c); });
         var body = {
             name: $('f-name').value, formats: pickedFormats(), store: $('f-store').value,
             upc: onlyDigital() ? '' : $('f-upc').value,
             location: $('f-location').value, notes: $('f-notes').value,
-            contents: contents.map(function (c) { return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, seasons: c.seasons }; })
+            contents: contents.map(function (c) { return { tmdb_type: c.tmdb_type, tmdb_id: c.tmdb_id, seasons: c.tmdb_type === 'tv' ? seasonsPayload(c) : [] }; })
         };
         var wasEditing = editing;
         $('save-button').disabled = true;

@@ -421,36 +421,147 @@ def scan(upc):
 
 # ---- Items ----
 
-def parse_seasons(value):
-    """'1-3, 5' or [1, 2] -> '1,2,3,5'; empty means the whole show."""
-    if isinstance(value, list):
-        nums = {int(v) for v in value if str(v).strip().isdigit()}
-    else:
-        nums = set()
-        for part in re.split(r'[,\s]+', str(value or '')):
-            m = re.fullmatch(r'(\d+)\s*[-–]\s*(\d+)', part)
-            if m:
-                lo, hi = sorted((int(m.group(1)), int(m.group(2))))
-                nums.update(range(lo, min(hi, lo + 60) + 1))
-            elif part.isdigit():
-                nums.add(int(part))
-    return ','.join(str(n) for n in sorted(nums)) or None
-
-
-def seasons_text(seasons):
-    """'1,2,3,5' -> 'Seasons 1–3, 5'; None -> None."""
-    nums = [int(n) for n in (seasons or '').split(',') if n]
+def _runs(nums, sep='–'):
+    """[1, 2, 3, 5] -> '1–3, 5'."""
+    nums = sorted(nums)
     if not nums:
-        return None
+        return ''
     runs, start, prev = [], nums[0], nums[0]
     for n in nums[1:] + [None]:
         if n is not None and n == prev + 1:
             prev = n
             continue
-        runs.append(f'{start}–{prev}' if prev > start else str(start))
+        runs.append(f'{start}{sep}{prev}' if prev > start else str(start))
         if n is not None:
             start = prev = n
-    return ('Season ' if len(nums) == 1 else 'Seasons ') + ', '.join(runs)
+    return ', '.join(runs)
+
+
+def _number_set(text, limit=500):
+    """'1-4+12-13' or '1-3, 5' -> {1, 2, 3, 4, 12, 13}."""
+    nums = set()
+    for part in re.split(r'[,+\s]+', str(text or '')):
+        m = re.fullmatch(r'(\d+)\s*[-–]\s*(\d+)', part)
+        if m:
+            lo, hi = sorted((int(m.group(1)), int(m.group(2))))
+            nums.update(range(lo, min(hi, lo + limit) + 1))
+        elif part.isdigit():
+            nums.add(int(part))
+    nums.discard(0)
+    return nums
+
+
+def holdings(seasons):
+    """What an item has of a show, from its stored seasons:
+    '1,2,4:1-13' -> {1: None, 2: None, 4: {1, ..., 13}}. None means the whole
+    season; an empty dict means the whole show."""
+    out = {}
+    for token in (seasons or '').split(','):
+        token = token.strip()
+        if not token:
+            continue
+        if ':' in token:
+            n, eps = token.split(':', 1)
+            n, eps = n.strip(), _number_set(eps)
+            if not n.isdigit() or not eps or (int(n) in out and out[int(n)] is None):
+                continue      # a whole season beats part of it
+            out[int(n)] = (out.get(int(n)) or set()) | eps
+        else:
+            for n in _number_set(token, 60):
+                out[n] = None
+    return out
+
+
+def _store_holdings(held):
+    """The reverse of holdings(): {1: None, 4: {1..13}} -> '1,4:1-13'."""
+    parts = []
+    for n in sorted(held):
+        eps = held[n]
+        parts.append(str(n) if eps is None else f"{n}:{_runs(eps, '-').replace(', ', '+')}")
+    return ','.join(parts) or None
+
+
+def parse_seasons(value):
+    """From the admin form: [1, 2, {'season': 4, 'episodes': [1, 2, 3]}], or text
+    like '1-3, 5' or '1,4:1-13'. -> '1,2,3,5' / '1,4:1-13'; None is the whole show."""
+    held = {}
+    if isinstance(value, list):
+        for v in value:
+            if isinstance(v, dict):
+                n = v.get('season')
+                eps = {int(e) for e in (v.get('episodes') or []) if str(e).strip().isdigit() and int(e) > 0}
+                if str(n).strip().isdigit() and int(n) > 0 and eps and held.get(int(n), set()) is not None:
+                    held[int(n)] = held.get(int(n), set()) | eps
+            elif str(v).strip().isdigit() and int(v) > 0:
+                held[int(v)] = None
+    else:
+        held = holdings(str(value or '').replace(' ', ''))
+    return _store_holdings(held)
+
+
+def seasons_text(seasons):
+    """'1,2,3,5' -> 'Seasons 1–3, 5'; '1:1-13' -> 'Season 1, episodes 1–13'; None -> None."""
+    held = holdings(seasons)
+    if not held:
+        return None
+    whole = [n for n, eps in held.items() if eps is None]
+    parts = []
+    if whole:
+        parts.append(('Season ' if len(whole) == 1 else 'Seasons ') + _runs(whole))
+    for n in sorted(k for k, eps in held.items() if eps is not None):
+        eps = held[n]
+        parts.append(f"Season {n}, episode{'s' if len(eps) > 1 else ''} {_runs(eps).replace(', ', ' + ')}")
+    return '; '.join(parts)
+
+
+def season_parts(seasons):
+    """For the admin form: [1, 2, {'season': 4, 'episodes': [1, ..., 13]}]."""
+    return [n if eps is None else {'season': n, 'episodes': sorted(eps)}
+            for n, eps in sorted(holdings(seasons).items())]
+
+
+def owned_text(title):
+    """What we have of a show, merged across every item it's on:
+    'Complete series', 'Seasons 1–3', 'Season 1 · 13 of 42 episodes',
+    'Seasons 1–3, parts of 4–7'. None for a film or nothing held."""
+    if title.tmdb_type != 'tv' or not title.copies:
+        return None
+    if any(not c.seasons for c in title.copies):
+        return 'Complete series' if title.end_year else 'All seasons'
+    merged = {}
+    for c in title.copies:
+        for n, eps in holdings(c.seasons).items():
+            if eps is None or merged.get(n, set()) is None:
+                merged[n] = None
+            else:
+                merged[n] = merged.get(n, set()) | eps
+    counts = {s.season: s.episode_count for s in title.tv_seasons}
+    for n, eps in list(merged.items()):
+        if eps is not None and counts.get(n) and eps >= set(range(1, counts[n] + 1)):
+            merged[n] = None      # every set put together makes the whole season
+    whole = sorted(n for n, eps in merged.items() if eps is None)
+    partial = sorted(n for n, eps in merged.items() if eps is not None)
+    if title.season_count and not partial and set(whole) >= set(range(1, title.season_count + 1)):
+        return 'Complete series' if title.end_year else 'All seasons'
+    text = (('Season ' if len(whole) == 1 else 'Seasons ') + _runs(whole)) if whole else ''
+    if len(partial) == 1:
+        n = partial[0]
+        have = len(merged[n])
+        of = f' of {counts[n]}' if counts.get(n) else ''
+        bit = f"{have}{of} episode{'s' if have > 1 or of else ''}"
+        text = f'{text}, Season {n} · {bit}' if text else f'Season {n} · {bit}'
+    elif partial:
+        text = f'{text}, parts of {_runs(partial)}' if text else f'Parts of Seasons {_runs(partial)}'
+    return text or None
+
+
+def episodes(tmdb_id, season):
+    """A season's episodes from TMDB, for picking which ones a set has."""
+    d = tmdb_get(f'/tv/{int(tmdb_id)}/season/{int(season)}')
+    if not d:
+        raise MovieError("TMDB doesn't list that season")
+    return [{'n': e.get('episode_number'), 'name': e.get('name') or f"Episode {e.get('episode_number')}",
+             'air_date': e.get('air_date')} for e in d.get('episodes') or [] if e.get('episode_number')]
 
 
 def save_item(data, item=None):
@@ -478,7 +589,13 @@ def save_item(data, item=None):
         if kind not in ('movie', 'tv'):
             raise MovieError('Unknown title type')
         title = get_or_create_title(kind, c.get('tmdb_id'))
-        titles.append((title, parse_seasons(c.get('seasons')) if kind == 'tv' else None))
+        seasons = parse_seasons(c.get('seasons')) if kind == 'tv' else None
+        if seasons and ':' in seasons and not title.tv_seasons:
+            try:      # episode counts, to tell when the sets add up to a whole season
+                refresh_title(title)
+            except MovieError:
+                pass
+        titles.append((title, seasons))
 
     if fmts == ['Digital']:
         upc = None      # a purchase in an app, not a box
@@ -567,7 +684,8 @@ def item_dict(item):
         'format': format_label(item), 'upc': item.upc,
         'location': item.location, 'notes': item.notes,
         'contents': [dict(title_dict(c.title), seasons=c.seasons,
-                          seasons_text=seasons_text(c.seasons)) for c in item.contents],
+                          seasons_text=seasons_text(c.seasons),
+                          season_parts=season_parts(c.seasons)) for c in item.contents],
     }
 
 
@@ -623,17 +741,7 @@ def shelf_card(title, order=None):
     across every item it's in. Pass a ShelfOrder when building many cards."""
     sort_key, rank = (order or ShelfOrder()).key(title)
     formats, chips = title_formats(title)
-    seasons_all = any(not c.seasons for c in title.copies)
-    seasons = set()
-    for c in title.copies:
-        seasons.update(int(n) for n in (c.seasons or '').split(',') if n)
-    owned = None
-    if title.tmdb_type == 'tv':
-        everything = seasons_all or (title.season_count and seasons >= set(range(1, title.season_count + 1)))
-        if everything:
-            owned = 'Complete series' if title.end_year else 'All seasons'
-        elif seasons:
-            owned = seasons_text(','.join(map(str, sorted(seasons))))
+    owned = owned_text(title)
     years = (f'{title.year}–{title.end_year}' if title.end_year and title.end_year != title.year
              else (f'{title.year}–' if title.tmdb_type == 'tv' and title.year else title.year))
     added = max((c.item.date_added for c in title.copies), default=title.date_added)
@@ -793,6 +901,11 @@ def ensure_columns():
         if length and length < 120:
             with db.engine.begin() as conn:
                 conn.execute(sa.text('ALTER TABLE video_items ALTER COLUMN format TYPE VARCHAR(120)'))
+    if db.engine.dialect.name == 'postgresql' and inspector.has_table('video_item_titles'):
+        vit = {c['name']: c for c in inspector.get_columns('video_item_titles')}
+        if getattr(vit['seasons']['type'], 'length', None):     # episode ranges need room
+            with db.engine.begin() as conn:
+                conn.execute(sa.text('ALTER TABLE video_item_titles ALTER COLUMN seasons TYPE TEXT'))
     if 'store' in cols:
         return
     try:
